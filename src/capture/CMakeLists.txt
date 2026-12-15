@@ -1,0 +1,16 @@
+danji_add_subsystem(capture
+    SOURCES
+        capture_logic.cpp
+        device_watcher.cpp
+        mf_camera_source.cpp
+        synthetic_camera_source.cpp
+    DEPS
+        core
+    LINK
+        mfplat
+        mf
+        mfreadwrite
+        mfuuid
+        strmiids
+        cfgmgr32
+        ole32)
