@@ -30,6 +30,9 @@ qt_add_qml_module(danji_ui
         qml/PreviewCanvas.qml
         qml/EffectLibraryPanel.qml
         qml/ActiveLayersPanel.qml
+        qml/PresetsView.qml
+        qml/AssetsView.qml
+        qml/SettingsView.qml
         qml/StudioWindow.qml)
 
 target_include_directories(danji_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
