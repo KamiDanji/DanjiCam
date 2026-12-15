@@ -54,6 +54,16 @@ danji_add_test(danji_output_gpu_tests gpu
         gpu/output/output_engine_test.cpp
     LINK danji::output)
 
+danji_add_test(danji_app_tests unit
+    SOURCES unit/app/pipeline_logic_test.cpp
+    LINK danji::app)
+target_include_directories(danji_app_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+
+# The real engine on WARP with the synthetic camera; real cameras are never opened.
+danji_add_test(danji_app_gpu_tests gpu
+    SOURCES gpu/app/engine_test.cpp
+    LINK danji::app)
+
 danji_add_test(danji_vfx_unit_tests unit
     SOURCES
         unit/vfx/effect_registry_test.cpp

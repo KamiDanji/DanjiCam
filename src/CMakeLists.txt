@@ -13,7 +13,7 @@ danji_add_subsystem(gesture    DEPS tracking)   # M2
 add_subdirectory(vfx)                           # Antigravity: GPU VFX & particle system
 danji_add_subsystem(compositor DEPS vfx)        # M3
 danji_add_subsystem(vcam       DEPS core)       # M4; never -> gpu/app/ui
-danji_add_subsystem(app        DEPS capture tracking gesture vfx compositor output)
+add_subdirectory(app)                           # M1: real EngineController (pipeline)
 
 if(DANJI_BUILD_APP)
     add_subdirectory(ui)                        # Antigravity: Qt 6 Quick Studio UI (ADR-0008)
