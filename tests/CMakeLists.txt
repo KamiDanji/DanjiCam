@@ -26,6 +26,18 @@ danji_add_test(danji_output_tests unit
     SOURCES unit/output/output_router_test.cpp
     LINK danji::output)
 
+danji_add_test(danji_capture_tests unit
+    SOURCES
+        unit/capture/capture_logic_test.cpp
+        unit/capture/synthetic_camera_test.cpp
+    LINK danji::capture)
+target_include_directories(danji_capture_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/capture)
+
+# Real camera; each test skips itself when none is connected.
+danji_add_test(danji_capture_hardware_tests hardware
+    SOURCES hardware/capture/mf_camera_test.cpp
+    LINK danji::capture)
+
 danji_add_test(danji_gpu_tests gpu
     SOURCES
         gpu/gpu_device_test.cpp
