@@ -5,6 +5,7 @@ namespace p4 {
 
 HRESULT Activator::RuntimeClassInitialize() {
     log(L"activator", L"created");
+    runSandboxDiagnostics();
     return ::MFCreateAttributes(&a_, 4);
 }
 

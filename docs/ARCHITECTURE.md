@@ -21,7 +21,7 @@ flowchart LR
         MF --> Engine[Danji Engine]
         UI[Qt 6 Studio UI] <--> Engine
     end
-    Engine -->|frame transport<br/>[PENDING P3]| VCS
+    Engine -->|shared-memory frame ring<br/>(P3)| VCS
     subgraph FS["Windows Camera Frame Server (svchost, LocalService, Session 0)"]
         VCS[danjicam_vcam.dll<br/>MF media source]
     end
@@ -53,7 +53,7 @@ src/gesture/              Gesture recognizer and gesture→action mapping
 src/vfx/                  Effect implementations, layer stack, asset library   (Antigravity)
 src/compositor/           Layer compositing, disappearance, background plate
 src/output/               Output router (Clean/Processed), NV12 conversion, sinks
-src/vcam/                 Virtual camera media source DLL and transport   [PENDING P3/P4]
+src/vcam/                 Virtual camera media source DLL and transport (M4)
 src/ui/                   Qt Quick studio UI, effect editor, preview item   (Antigravity)
 src/app/                  Engine orchestration: Pipeline, Governor, Hotkeys, Settings
 tests/unit/ tests/gpu/ tests/integration/
@@ -133,17 +133,20 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 ### 4.8 Output (`danji::output`) — FR-08, FR-14, FR-20
 - Responsibility: select Clean or Processed (§7), convert to the sink format (NV12 1080p), pace at 60 Hz, and fan out to sinks (virtual camera, preview).
 - `OutputRouter` holds the atomic `OutputSource` selection. It is the only place the selection is read.
-- `IVideoSink`: `VirtualCameraSink` **[PENDING P3/P4]**, `PreviewSink` (shared texture to the Qt preview), `NullSink`/`CaptureSink` (tests).
+- `IVideoSink`: `VirtualCameraSink` (M4; transport proven in P3), `PreviewSink` (shared texture to the Qt preview), `NullSink`/`CaptureSink` (tests).
 
-### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. [PENDING P3/P4]
-- `danjicam_vcam.dll`: a COM media source (`IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl`, `IMFGetService`) that is registered in HKLM and activated by the Frame Server once `danjicam.exe` calls `MFCreateVirtualCamera(... MFVirtualCameraLifetime_System or _Session ...)` and `Start()`.
+### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. P3 and P4 passed; ADR-0005 awaits acceptance
+- `danjicam_vcam.dll`: a COM media source (`IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl`, `IMFGetService`) that is registered in HKLM and activated by the Frame Server once `danjicam.exe` calls `MFCreateVirtualCamera(... MFVirtualCameraLifetime_System ...)` and `Start()`. **System lifetime is required (P3):** a Session-lifetime camera is removed when the app exits, and open clients fail with `MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED` instead of seeing the offline frame.
+- The Frame Server host is an ordinary svchost: LocalService, session 0, System integrity, no AppContainer, `SeCreateGlobalPrivilege` (P3). The source is also activated in-process by the app when it creates the camera.
 - The source exposes media types 1080p60 NV12 (primary) plus Q-08 extras.
 - When the app is not running, the source emits a static "Danji Cam offline" frame instead of failing. This keeps consumers such as Discord from erroring.
-- **Frame transport** between the app (user session) and the source (Session 0, LocalService) is the main open problem. Candidates, in order of preference:
-  1. Shared D3D11 texture ring (NT handles) with a D3D11 fence or keyed mutex, plus a shared-memory control block. Needs a cross-session handle or naming scheme that LocalService can open. **Unverified.**
-  2. CPU shared-memory NV12 ring (`CreateFileMapping` in the `Global\` namespace with an explicit DACL granting LocalService access, created by the side holding the needed privilege). This costs one GPU→CPU readback of about 3.1 MB per frame (~187 MB/s) and one upload inside the source. This readback is *necessary* under the "no unnecessary readbacks" principle.
-  3. A named-pipe or ALPC channel for control messages only (always needed, regardless of the frame path).
-- The transport protocol (header layout, versioning, sequence numbers, timestamps, heartbeat) is defined in `src/vcam/transport_protocol.h` after P3. It is shared by both binaries and has no other dependencies.
+- **Frame transport (P3):** a CPU shared-memory ring. The app creates `Local\DanjiCamTransport.v1` (section) and `Local\DanjiCamFrameReady.v1` (auto-reset event) with a DACL granting LocalService. The source opens them as `Session\<id>\...`; the app passes its session id as a camera attribute, which reaches the source's attributes. No admin rights and no `Global\` privilege are needed. The section holds a control block and 3 frame slots, each guarded by a seqlock. The source:
+  - tells the app the negotiated format (the app renders that format; the source only copies);
+  - delivers each frame when the app publishes it (event-driven, the app's clock paces the stream), repeating the newest frame after 2 periods without one;
+  - validates every field it reads and never trusts the app;
+  - emits the offline frame when the app's heartbeat is older than 500 ms or a frame is stale.
+  It costs one GPU→CPU NV12 readback in the app (about 3.1 MB per frame, ~187 MB/s at 1080p60), which is *necessary* under the "no unnecessary readbacks" principle. A shared-texture path (NT handles duplicated into the source; the source can open the app process once the app grants LocalService `PROCESS_DUP_HANDLE`) is a later optimization, gated on Frame Server offering the source a D3D11 device (`MF_SA_D3D11_AWARE`).
+- The transport protocol is `tools/prototypes/vcam_proto/transport_protocol.h`, to be moved to `src/vcam/transport_protocol.h` in M4. It is shared by both binaries and has no other dependencies.
 
 ### 4.10 Preview and Studio UI (`src/ui`) — FR-03, FR-13. Owner: Antigravity.
 - Qt 6 Quick on the D3D11 RHI backend. The preview is a `QQuickRhiItem` (or a native child HWND swap chain, **[PENDING P7]**) that shows the router's preview texture, shared through an NT handle and a fence.
