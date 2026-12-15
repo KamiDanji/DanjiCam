@@ -14,10 +14,18 @@
 | CMake | 3.28+ | Bundled with VS. It is on `PATH` in a Developer shell. |
 | Ninja | 1.11+ | Bundled with VS |
 | vcpkg | Any recent clone | Set `VCPKG_ROOT` (for example `C:\vcpkg`). Packages are pinned by `builtin-baseline` in `vcpkg.json`. |
-| Qt | 6.8 LTS, `msvc2022_64` | Needed only for the app (`DANJI_BUILD_APP=ON`). Install with the Qt Online Installer or `aqtinstall`. |
+| Qt | 6.8.3, `msvc2022_64` | Needed only for the app (`DANJI_BUILD_APP=ON`). The presets look in `C:\Qt\6.8.3\msvc2022_64` by default. Override with `-DCMAKE_PREFIX_PATH=<dir>`. |
 | PowerShell 7 | 7.x (`pwsh`) | Runs the lint checks. Windows PowerShell 5.1 is used as a fallback. |
 
 Optional: *Graphics Tools* (Windows optional feature) enables the D3D11 debug layer in Debug builds. Without it, the device is created without the layer.
+
+### Installing Qt (once per machine)
+
+```powershell
+python -m venv C:\Qt\.aqt-venv
+C:\Qt\.aqt-venv\Scripts\pip install aqtinstall
+C:\Qt\.aqt-venv\Scripts\aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -O C:\Qt
+```
 
 ## 2. Build
 
@@ -27,8 +35,8 @@ Open a **Developer PowerShell for VS 2022** (this puts `cl`, `cmake` and `ninja`
 cd C:\Dev\DanjiCam-Claude                     # or your worktree
 $env:VCPKG_ROOT = 'C:\vcpkg'                  # once per shell, or set it permanently
 
-# Full build including the Qt app (Qt location given once at configure time):
-cmake --preset windows-msvc-debug -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+# Full build including the Qt app (Qt from C:\Qt\6.8.3\msvc2022_64):
+cmake --preset windows-msvc-debug
 cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 
@@ -64,13 +72,13 @@ The build also compiles every public header on its own (`danji_header_check`), s
 
 ## 4. Continuous integration
 
-`.github/workflows/windows.yml` runs on pushes to `main`, `develop` and `agent/**`, and on PRs into `main`/`develop`. It runs the Debug and Release presets on `windows-2025`, with Qt from `jurplel/install-qt-action`, vcpkg checked out at the manifest baseline, and a cached binary store. Release builds upload `danjicam` with its Qt runtime as an artifact.
+**Currently disabled on GitHub (2026-12-15, owner decision): builds and tests run locally.** Re-enable with `gh workflow enable windows`. When enabled, `.github/workflows/windows.yml` runs on pushes to `main`, `develop` and `agent/**`, and on PRs into `main`/`develop`. It runs the Debug and Release presets on `windows-2025`, with Qt from `jurplel/install-qt-action`, vcpkg checked out at the manifest baseline, and a cached binary store. Release builds upload `danjicam` with its Qt runtime as an artifact.
 
 ## 5. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `Could not find a package configuration file provided by "Qt6"` | Pass `-DCMAKE_PREFIX_PATH=<Qt>\msvc2022_64`, or use the `-engine` preset. |
+| `Could not find a package configuration file provided by "Qt6"` | Install Qt as in §1, pass `-DCMAKE_PREFIX_PATH=<Qt>\msvc2022_64`, or use the `-engine` preset. |
 | `CMAKE_CXX_COMPILER: cl ... not found` or Ninja missing | Use a Developer PowerShell for VS 2022. |
 | `VCPKG_ROOT` is empty, or the toolchain file is not found | Set `$env:VCPKG_ROOT` before configuring. |
 | Test discovery times out on the first run | Antivirus scanning a freshly linked executable. Discovery allows 30 s. Re-run `ctest`. |

@@ -14,7 +14,7 @@ This guide covers how work moves from an agent branch into `develop`, and from `
 - [ ] Branch is up to date: `git fetch origin && git merge origin/develop`, with conflicts resolved (§4).
 - [ ] Builds from clean with the presets on the author's own branch (see [BUILDING.md](BUILDING.md)).
 - [ ] `ctest --preset <preset>` passes (unit, gpu, lint), and new code has tests (ADR-0013).
-- [ ] CI (`.github/workflows/windows.yml`) is green on the PR.
+- [ ] The PR description states the local `ctest --preset windows-msvc-debug` result. CI is currently disabled (BUILDING.md §4), so this is the merge evidence.
 - [ ] No new compiler warnings (`/W4 /WX`).
 - [ ] Documentation is updated: `docs/api/*` for interface changes, an ADR for decisions, `docs/DEVELOPMENT_STATUS.md` for milestone progress.
 - [ ] Any interface or build-graph change is called out in the PR description (AGENT_OWNERSHIP §3).

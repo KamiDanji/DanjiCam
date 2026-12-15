@@ -18,19 +18,19 @@ _Last updated: 2026-12-15_
 | M0.1 Repo hygiene | Done |
 | M0.2 CMake + presets | Done: 4 presets including `windows-msvc-debug-engine` (no Qt) |
 | M0.3 vcpkg manifest | Done: baseline `b108317a`, triplet `x64-windows-static-md` |
-| M0.4 Qt integration | Done. Built in CI with Qt 6.8.3, `windeployqt` runtime deployed (Qt is not installed locally) |
+| M0.4 Qt integration | Done. Qt 6.8.3 at `C:\Qt` (preset default), `windeployqt` runtime deployed |
 | M0.5 `danji_core` | Done: BoundedQueue, LatestValue, log facade, `Error::fromHResult` and tests |
 | M0.6 `danji_gpu` | Done: GpuDevice (hardware/WARP), TexturePool and WARP tests |
 | M0.7 `danji_output` router | Done: router tests, including concurrent toggles |
 | M0.8 Interface targets | Done: one target per subsystem. The dependency rule is enforced by DEPS and by the lint check. |
-| M0.9 App shell | Done. The CI build was run on the dev machine: log shows `Qt Quick RHI: Direct3D 11`, engine adapter RTX 4070, clean exit 0 |
+| M0.9 App shell | Done. Local Debug build: log shows `Qt Quick RHI: Direct3D 11`, engine adapter RTX 4070, D3D11 debug layer active, clean exit 0 |
 | M0.10 Banned-API check | Done: `tools/check_banned_apis.ps1` plus a seeded-violation test |
-| M0.11 CI | Done. Green on PR #4: Debug + Release, 33/33 tests each, release artifact. Follow-up: bump actions off Node 20 |
+| M0.11 CI | Workflow written and was green on PR #4. **Disabled on GitHub 2026-12-15 (owner decision): verification is local.** `gh workflow enable windows` to restore |
 | M0.12 Docs | Done: `docs/development/BUILDING.md`, API docs, this page |
-| Local verification (engine preset) | 33/33 tests pass: 20 unit, 9 gpu (WARP), 4 lint |
+| Local verification | `windows-msvc-debug` (full, with app): clean `/W4 /WX` build, 33/33 tests (20 unit, 9 gpu on WARP, 4 lint) |
 
 ## Environment (reference dev machine)
-Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled CMake 3.31.6 and Ninja 1.12.1 (on PATH in a Developer shell) · Windows SDK 10.0.26100 · vcpkg 2026-11-30 at `C:\vcpkg` · NVIDIA RTX 4070 (driver 621.47) · **Qt not installed** · no CUDA toolkit installed.
+Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled CMake 3.31.6 and Ninja 1.12.1 (on PATH in a Developer shell) · Windows SDK 10.0.26100 · vcpkg 2026-11-30 at `C:\vcpkg` · NVIDIA RTX 4070 (driver 621.47) · Qt 6.8.3 msvc2022_64 at `C:\Qt` (aqtinstall, venv `C:\Qt\.aqt-venv`) · no CUDA toolkit installed.
 
 ## Milestones (from CLAUDE.md)
 | # | Milestone | Status |
@@ -44,7 +44,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. Qt 6 is not installed on the dev machine, so the app target (M0.4, M0.9) is verified in CI until it is. Next: prototypes P4+P3 (virtual camera and Discord), then P1 (Brio modes).
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). Next: prototypes P4+P3 (virtual camera and Discord), then P1 (Brio modes).
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.
