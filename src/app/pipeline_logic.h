@@ -25,6 +25,12 @@ inline constexpr std::wstring_view kSyntheticCameraLink = L"synthetic://camera";
 [[nodiscard]] std::optional<capture::CameraMode> findMode(const std::vector<capture::CameraMode>& modes,
                                                           const capture::CameraMode& wanted);
 
+// The mode to open: the user's `wanted` mode when the camera offers it, otherwise
+// the default. The wanted mode is kept by the caller across reopens.
+[[nodiscard]] std::optional<capture::CameraMode> chooseMode(const std::vector<capture::CameraMode>& modes,
+                                                            const std::optional<capture::CameraMode>& wanted,
+                                                            const output::OutputFormat& output);
+
 // Device-interface paths differ in case between Media Foundation and the
 // configuration manager, so they are compared without case.
 [[nodiscard]] bool sameDevice(std::wstring_view a, std::wstring_view b) noexcept;

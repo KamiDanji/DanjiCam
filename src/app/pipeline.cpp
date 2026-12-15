@@ -362,8 +362,7 @@ private:
         }
 
         const auto modes = camera->supportedModes();
-        auto mode        = wantedMode_ ? detail::findMode(modes, *wantedMode_) : std::nullopt;
-        if (!mode) mode = detail::pickDefaultMode(modes, options_.output);
+        const auto mode  = detail::chooseMode(modes, wantedMode_, options_.output);
         if (!mode) {
             idleStatus_ = capture::CameraStatus::Error;
             return makeError(ErrorCode::Unsupported, "the camera offers no video mode");
@@ -387,8 +386,9 @@ private:
             log::warn("engine: cannot start {}: {}", detail::utf8(info.friendlyName), started.error().message);
             return std::unexpected(started.error());
         }
-        camera_     = std::move(camera);
-        wantedMode_ = *mode;  // a reopen after a replug restores it
+        // wantedMode_ stays what the user picked: a fallback (e.g. a camera that
+        // came back at USB 2 speed) must not replace it for the next reopen.
+        camera_ = std::move(camera);
 
         if (preferFrameRate_ && camera_->controlRange(capture::CameraControl::PreferFrameRate)) {
             if (auto r = camera_->setControl(capture::CameraControl::PreferFrameRate, 1); !r) {
@@ -507,7 +507,7 @@ private:
     // Owned by the control thread.
     std::unique_ptr<capture::ICameraSource>  camera_;
     std::optional<capture::CameraDeviceInfo> selected_;
-    std::optional<capture::CameraMode>       wantedMode_;
+    std::optional<capture::CameraMode>       wantedMode_;  // set only by setCameraMode
     capture::CameraStatus                    idleStatus_ = capture::CameraStatus::Stopped;  // when camera_ is null
     steady_clock::time_point                 lastOpenAttempt_{};
     bool                                     preferFrameRate_ = true;
