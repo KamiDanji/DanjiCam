@@ -1,5 +1,5 @@
 # ADR-0004: Media Foundation Source Reader for camera capture
-- Status: **Proposed — P1 passed (2026-12-15), awaiting owner acceptance.** See `docs/prototypes/P1.md`.
+- Status: **Accepted** (owner, 2026-12-15) after P1 passed. See `docs/prototypes/P1.md`.
 - Date: 2026-12-15
 - Requirements: FR-06, FR-07
 

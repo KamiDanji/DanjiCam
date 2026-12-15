@@ -4,8 +4,29 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <vector>
+
+// Counts every global operator new in this test binary, so the steady-state
+// test below can assert that acquire/release performs no heap allocation.
+namespace {
+std::atomic<std::uint64_t> g_allocations{0};
+}  // namespace
+
+void* operator new(std::size_t size) {
+    g_allocations.fetch_add(1, std::memory_order_relaxed);
+    if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 namespace danji::gpu {
 namespace {
@@ -47,6 +68,24 @@ TEST_F(TexturePoolTest, SteadyStateCreatesNoTexturesAfterWarmUp) {
     }
     EXPECT_EQ(pool.texturesCreated(), 2U);
     EXPECT_EQ(pool.idleCount(kDesc), 2U);
+}
+
+TEST_F(TexturePoolTest, SteadyStateAcquireAndReleaseDoNotAllocate) {
+    TexturePool pool(device_->device(), 3);
+    auto cycle = [&pool](std::uint64_t i) {
+        auto a = pool.acquire(kDesc, FrameId{i}, Timestamp{});
+        auto b = pool.acquire(kDesc, FrameId{i}, Timestamp{});
+        return a.has_value() && b.has_value();
+    };
+    ASSERT_TRUE(cycle(0));  // warm-up: creates the textures and frame handles
+
+    bool ok = true;
+    const std::uint64_t before = g_allocations.load();
+    for (std::uint64_t i = 1; i <= 1000; ++i) ok = cycle(i) && ok;
+    const std::uint64_t allocations = g_allocations.load() - before;
+
+    EXPECT_TRUE(ok);
+    EXPECT_EQ(allocations, 0U);  // ARCHITECTURE §6.1, P2
 }
 
 TEST_F(TexturePoolTest, FailsInsteadOfGrowingPastTheLimit) {
