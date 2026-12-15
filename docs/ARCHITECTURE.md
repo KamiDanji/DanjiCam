@@ -156,6 +156,9 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 
 ### 4.11 App (`src/app`) — orchestration
 - `Pipeline`: owns all subsystems, threads, queues and lifetimes, in the composition order in §5.
+  - Implemented in M1.3 (`app::createEngine`): a control thread (COM MTA) owns the camera and runs every UI camera call. It reopens cameras on hot-plug, every 3 s while busy, and after loss. It publishes `EngineStatus` every 250 ms.
+  - Capture frames go straight to `OutputEngine::submitCameraFrame`.
+  - Destruction order: device watcher → control thread (closes the camera) → output thread → preview.
 - `Governor`: adapts quality to the measured budget (§9).
 - `HotkeyService`: `RegisterHotKey` on a dedicated message-only window thread (ADR-0011).
 - `SettingsStore`: JSON in `%APPDATA%\DanjiCam`, versioned, validated.

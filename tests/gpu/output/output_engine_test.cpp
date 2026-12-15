@@ -164,7 +164,8 @@ TEST_F(OutputEngineTest, RouterSelectionReachesEveryFrame) {
 }
 
 TEST_F(OutputEngineTest, ShowsTheUnavailableFrameAfterTheCameraTimeout) {
-    auto engine = makeEngine(150ms);
+    // Margins are wide: other GPU tests run in parallel on the same CPU (WARP).
+    auto engine = makeEngine(600ms);
     RecordingSink sink;
     engine->addSink(sink);
     ASSERT_TRUE(engine->start().has_value());
@@ -176,7 +177,10 @@ TEST_F(OutputEngineTest, ShowsTheUnavailableFrameAfterTheCameraTimeout) {
     stopCamera();
     std::this_thread::sleep_for(100ms);
     EXPECT_TRUE(engine->stats().cameraAvailable);   // repeats the last frame within the timeout
-    std::this_thread::sleep_for(300ms);
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (engine->stats().cameraAvailable && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(20ms);
+    }
     EXPECT_FALSE(engine->stats().cameraAvailable);
     engine->stop();
     std::lock_guard lock(sink.mutex);

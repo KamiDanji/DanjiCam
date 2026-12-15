@@ -7,7 +7,10 @@
 
 #include <mfidl.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <vector>
 
 namespace danji::capture::detail {
 namespace {
@@ -81,6 +84,63 @@ TEST(CaptureLogicTest, FrameRateMeterMeasuresTheLastSecond) {
     EXPECT_NEAR(meter.fps(), 30.f, 1.f);
     meter.reset();
     EXPECT_EQ(meter.fps(), 0.f);
+}
+
+TEST(MeanLuma, AveragesASparseGrid) {
+    const Size2D size{64, 36};
+    std::vector<std::byte> y(64 * 36, std::byte{40});
+    EXPECT_FLOAT_EQ(meanLuma(y.data(), 64, size), 40.f);
+    // Pitch wider than the image: padding is never read.
+    std::vector<std::byte> padded(80 * 36, std::byte{255});
+    for (std::size_t r = 0; r < 36; ++r) std::fill_n(padded.begin() + r * 80, 64, std::byte{100});
+    EXPECT_FLOAT_EQ(meanLuma(padded.data(), 80, size), 100.f);
+}
+
+constexpr ExposureLimits kLimits{.exposureMin = -11, .exposureMax = -6, .gainMin = 0, .gainMax = 255};
+
+TEST(AutoExposure, DarkRaisesGainAtTheFrameRateCap) {
+    const auto next = autoExposureStep({.exposure = -6, .gain = 0}, kLimits, 5.f);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(next->exposure, -6);  // never past the cap
+    EXPECT_GT(next->gain, 0);
+}
+
+TEST(AutoExposure, DarkLengthensExposureUpToTheCapFirst) {
+    const auto next = autoExposureStep({.exposure = -8, .gain = 0}, kLimits, 30.f);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(next->exposure, -7);
+    EXPECT_EQ(next->gain, 0);
+}
+
+TEST(AutoExposure, BrightLowersGainThenExposure) {
+    auto next = autoExposureStep({.exposure = -6, .gain = 100}, kLimits, 250.f);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_LT(next->gain, 100);
+    EXPECT_EQ(next->exposure, -6);
+    next = autoExposureStep({.exposure = -6, .gain = 0}, kLimits, 250.f);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(next->exposure, -7);
+}
+
+TEST(AutoExposure, HoldsInsideTheDeadBandAndAtTheLimits) {
+    EXPECT_FALSE(autoExposureStep({.exposure = -6, .gain = 50}, kLimits, kTargetLuma).has_value());
+    EXPECT_FALSE(autoExposureStep({.exposure = -6, .gain = 255}, kLimits, 5.f).has_value());
+    EXPECT_FALSE(autoExposureStep({.exposure = -11, .gain = 0}, kLimits, 250.f).has_value());
+}
+
+TEST(AutoExposure, ConvergesOnASimulatedScene) {
+    // Luma proportional to exposure time x (1 + gain / 32), clipped.
+    const auto luma = [](ExposureSetting s) {
+        return std::min(255.0, 3.0 * std::exp2(static_cast<double>(s.exposure + 6)) * (1.0 + s.gain / 32.0) * 4.0);
+    };
+    ExposureSetting s{.exposure = -6, .gain = 0};
+    int steps = 0;
+    while (auto next = autoExposureStep(s, kLimits, static_cast<float>(luma(s)))) {
+        s = *next;
+        ASSERT_LT(++steps, 40);
+    }
+    EXPECT_NEAR(luma(s), kTargetLuma, kTargetLuma * 0.2);
+    EXPECT_EQ(s.exposure, -6);
 }
 
 }  // namespace

@@ -68,6 +68,46 @@ int frameRateExposure(FrameRate rate) noexcept {
     return static_cast<int>(std::floor(std::log2(1.0 / fps)));
 }
 
+float meanLuma(const std::byte* y, std::uint32_t pitch, Size2D size) noexcept {
+    constexpr std::uint32_t kColumns = 32, kRows = 18;
+    if (y == nullptr || size.width == 0 || size.height == 0) return 0.f;
+    std::uint32_t sum = 0;
+    for (std::uint32_t r = 0; r < kRows; ++r) {
+        const std::byte* row = y + static_cast<std::size_t>(pitch) * ((2 * r + 1) * size.height / (2 * kRows));
+        for (std::uint32_t c = 0; c < kColumns; ++c) {
+            sum += std::to_integer<std::uint32_t>(row[(2 * c + 1) * size.width / (2 * kColumns)]);
+        }
+    }
+    return static_cast<float>(sum) / (kColumns * kRows);
+}
+
+std::optional<ExposureSetting> autoExposureStep(ExposureSetting current, const ExposureLimits& limits,
+                                                float meanLuma, float target) noexcept {
+    const float ratio = target / std::max(meanLuma, 1.f);  // > 1: too dark
+    if (ratio > 0.85f && ratio < 1.18f) return std::nullopt;
+    // Gain steps scale with the error: 1/16 of the range per doubling, at least 1.
+    const long span = limits.gainMax - limits.gainMin;
+    const double doublings = std::min(4.0, std::abs(std::log2(static_cast<double>(ratio))));
+    const long gainStep = std::max(1L, std::lround(static_cast<double>(span) / 16.0 * std::max(1.0, doublings * 2.0)));
+
+    ExposureSetting next = current;
+    if (ratio > 1.f) {
+        if (current.exposure < limits.exposureMax) {
+            next.exposure = current.exposure + 1;
+        } else if (current.gain < limits.gainMax) {
+            next.gain = std::min(limits.gainMax, current.gain + gainStep);
+        }
+    } else {
+        if (current.gain > limits.gainMin) {
+            next.gain = std::max(limits.gainMin, current.gain - gainStep);
+        } else if (current.exposure > limits.exposureMin) {
+            next.exposure = current.exposure - 1;
+        }
+    }
+    if (next == current) return std::nullopt;
+    return next;
+}
+
 namespace {
 
 std::uint16_t hexAfter(std::wstring_view lower, std::wstring_view key) noexcept {

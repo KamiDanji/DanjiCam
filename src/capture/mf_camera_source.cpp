@@ -25,7 +25,9 @@
 #include <condition_variable>
 #include <format>
 #include <mutex>
+#include <stop_token>
 #include <string>
+#include <thread>
 
 using Microsoft::WRL::ComPtr;
 
@@ -131,6 +133,10 @@ struct StreamState {
     detail::FrameRateMeter  meter;
     ComPtr<IMFSourceReader> reader;  // set while streaming; read by the callback to re-arm
     bool                    loggedClock = false;
+    // PreferFrameRate's auto exposure: every 4th frame's mean luma, -1 when consumed.
+    std::atomic<bool>       measureLuma{false};
+    std::atomic<float>      luma{-1.f};
+    std::uint32_t           lumaCounter = 0;
 
     void setStatus(CameraStatus s, const Error* error) {
         if (status.exchange(s) != s && onStatus) onStatus(s, error);
@@ -238,6 +244,9 @@ private:
         frame->matrix = s.matrix;
         frame->fullRange = s.fullRange;
         s.meter.record(arrival);
+        if (s.measureLuma.load(std::memory_order_relaxed) && (++s.lumaCounter & 3U) == 0) {
+            s.luma.store(detail::meanLuma(frame->y, frame->pitch, s.size), std::memory_order_relaxed);
+        }
         s.setStatus(CameraStatus::Running, nullptr);
         if (s.onFrame) s.onFrame(std::move(frame));
     }
@@ -285,6 +294,7 @@ public:
 
     ~MfCameraSource() override {
         stop();
+        stopAutoExposure();
         if (preferFrameRate_) restoreExposure();
         source_->Shutdown();
     }
@@ -502,6 +512,9 @@ private:
             saved_.valid = true;
         }
         saved_.hasPriority = exposurePriority(&saved_.priority, -1);
+        if (procAmp_ && SUCCEEDED(procAmp_->Get(VideoProcAmp_Gain, &saved_.gain, &saved_.gainFlags))) {
+            saved_.gainValid = true;
+        }
     }
 
     void applyFrameRateExposure() {
@@ -515,11 +528,67 @@ private:
         const HRESULT hr = cameraControl_->Set(CameraControl_Exposure, target, CameraControl_Flags_Manual);
         log::info("capture: prefer frame rate: exposure 2^{} s for {:.2f} fps ({})", target, current_->rate.fps(),
                   SUCCEEDED(hr) ? "ok" : "failed");
+        if (FAILED(hr)) return;
+
+        // Manual exposure stops the camera's own gain control (an all-black
+        // image in a dim room), so brightness is kept here: gain, then exposure
+        // below the cap.
+        detail::ExposureLimits limits{.exposureMin = std::min<long>(min, target), .exposureMax = target};
+        long gain = 0, gainFlags = 0, gmin = 0, gmax = 0, gstep = 0, gdef = 0, gcaps = 0;
+        if (procAmp_ && SUCCEEDED(procAmp_->GetRange(VideoProcAmp_Gain, &gmin, &gmax, &gstep, &gdef, &gcaps)) &&
+            SUCCEEDED(procAmp_->Get(VideoProcAmp_Gain, &gain, &gainFlags))) {
+            limits.gainMin = gmin;
+            limits.gainMax = gmax;
+        }
+        startAutoExposure({.exposure = target, .gain = gain}, limits);
+    }
+
+    void startAutoExposure(detail::ExposureSetting start, detail::ExposureLimits limits) {
+        stopAutoExposure();
+        state_->luma.store(-1.f);
+        state_->measureLuma = true;
+        exposureThread_ = std::jthread([this, setting = start, limits](std::stop_token stop) mutable {
+            bool settle = false;  // skip one reading after a change: frames in flight predate it
+            while (!stop.stop_requested()) {
+                {
+                    std::unique_lock lock(exposureMutex_);
+                    exposureCv_.wait_for(lock, stop, std::chrono::milliseconds{150}, [] { return false; });
+                }
+                const float luma = state_->luma.exchange(-1.f);
+                if (stop.stop_requested() || luma < 0.f) continue;
+                if (settle) {
+                    settle = false;
+                    continue;
+                }
+                const auto next = detail::autoExposureStep(setting, limits, luma);
+                if (!next) continue;
+                if (next->exposure != setting.exposure) {
+                    cameraControl_->Set(CameraControl_Exposure, next->exposure, CameraControl_Flags_Manual);
+                }
+                if (next->gain != setting.gain && procAmp_) {
+                    procAmp_->Set(VideoProcAmp_Gain, next->gain, VideoProcAmp_Flags_Manual);
+                }
+                log::debug("capture: auto exposure: luma {:.0f} -> exposure 2^{} s, gain {}", luma, next->exposure,
+                           next->gain);
+                setting = *next;
+                settle  = true;
+            }
+        });
+    }
+
+    void stopAutoExposure() noexcept {
+        state_->measureLuma = false;
+        if (exposureThread_.joinable()) {
+            exposureThread_.request_stop();
+            exposureThread_.join();
+        }
     }
 
     void restoreExposure() {
+        stopAutoExposure();
         if (saved_.hasPriority) exposurePriority(nullptr, saved_.priority);
         if (saved_.valid && cameraControl_) cameraControl_->Set(CameraControl_Exposure, saved_.value, saved_.flags);
+        if (saved_.gainValid && procAmp_) procAmp_->Set(VideoProcAmp_Gain, saved_.gain, saved_.gainFlags);
         log::info("capture: exposure settings restored");
     }
 
@@ -529,6 +598,9 @@ private:
         long flags = CameraControl_Flags_Auto;
         bool hasPriority = false;
         LONG priority = 1;
+        bool gainValid = false;
+        long gain = 0;
+        long gainFlags = VideoProcAmp_Flags_Manual;
     };
 
     MfRuntime                         runtime_;
@@ -544,7 +616,10 @@ private:
     std::shared_ptr<StreamState>      state_;
     std::optional<CameraMode>         current_;
     bool                              preferFrameRate_ = false;
+    std::mutex                        exposureMutex_;
+    std::condition_variable_any       exposureCv_;
     SavedExposure                     saved_;
+    std::jthread                      exposureThread_;  // last member: stopped before the others go
 };
 
 std::wstring allocatedString(IMFActivate* a, const GUID& key) {

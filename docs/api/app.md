@@ -2,7 +2,32 @@
 
 `EngineController` is the only engine API used by the Qt UI (ADR-0008). It is owned by Claude, and Antigravity is its primary consumer and co-reviewer. Revision 2 implements issue #3.
 
+## Creating the engine: `include/danji/app/engine.h` (M1.3)
+`createEngine(std::unique_ptr<gpu::GpuDevice>, EngineOptions)` returns the real `EngineController`. It does the following:
+- builds the output thread (`OutputEngine`) and the preview (`PreviewSink`) on the device;
+- opens the first real camera (a Logitech one if present) in its default mode: the output size at the output rate (1080p60), otherwise the output size, otherwise the fastest mode no taller than the output;
+- turns on `PreferFrameRate` (`EngineOptions::preferFrameRate`).
+
+A missing or busy camera is not an error. The output shows the "camera unavailable" frame, and the engine handles recovery:
+- a camera that arrives (hot-plug) is opened;
+- an unplugged camera reports `Lost`, and is reopened in the same mode when it comes back;
+- a camera held by another app (`Busy`) is retried every 3 s.
+
+`EngineOptions`:
+- `syntheticCamera` lists "Danji Synthetic Camera". The app turns it on in Debug builds, or with `--test-camera`.
+- `realCameras = false` lists only the synthetic camera (tests).
+
+`apps/danjicam` uses the real engine. `--synthetic` keeps the UI's `SyntheticEngineController`.
+
+What M1 does not have yet:
+- `setEmergencyHotkey` and `captureBackgroundPlate` return `Unsupported`, and `emergencyHotkeyRegistered` is false. The hotkey arrives in M4, the plate in M3.
+- `availableGestures()` is empty (M2).
+- `triggerEffect`, `requestDisappear` and `requestReappear` do nothing yet (M3).
+- The layer stack and gesture mappings are stored and published, so the UI works against them.
+- `outputFault` stays `None`, and `gpuFrameMs` is 0 (M3 and M5).
+
 ## Threading and callbacks
+- The engine runs every camera call (`cameras`, `selectCamera`, modes, controls) on its control thread, and the caller waits for the result. Media Foundation therefore sees one MTA thread, whatever the caller's apartment. `status()` returns the last snapshot, refreshed every 250 ms or after a change. `onStatusChanged` fires at the same cadence.
 - Thread-safe. Commands are queued to the engine, and queries return snapshots.
 - Callbacks (`onStatusChanged`, `onLayerStackChanged`) run on an engine thread. The UI marshals them to the GUI thread (`QMetaObject::invokeMethod`, queued connection).
 - Both return a `danji::Subscription` (core.md). Destroying it, for example in a `QObject` destructor, guarantees the callback is not running and never runs again, so teardown cannot hit a use-after-free. Cancelling from inside the callback is allowed and does not deadlock.

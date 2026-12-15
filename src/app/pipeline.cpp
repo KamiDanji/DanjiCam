@@ -1,0 +1,540 @@
+// Danji Cam — the real engine behind EngineController (M1.3): camera → output thread → preview.
+//
+// Threads: the control thread owns the camera (open, modes, controls, reopen on
+// device changes) and publishes status. Commands from the UI run there and the
+// caller waits for the result, so every Media Foundation call happens on one
+// MTA thread whatever apartment the caller is in. Frames go from the capture
+// thread straight to OutputEngine::submitCameraFrame.
+#include <danji/app/engine.h>
+#include <danji/capture/device_watcher.h>
+#include <danji/core/log.h>
+#include <danji/output/output_engine.h>
+#include <danji/output/preview_sink.h>
+#include <danji/vfx/registry.h>
+
+#include "callback_list.h"
+#include "pipeline_logic.h"
+
+#include <objbase.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <type_traits>
+
+namespace danji::app {
+
+namespace {
+
+using std::chrono::steady_clock;
+
+const char* statusName(capture::CameraStatus s) noexcept {
+    switch (s) {
+        case capture::CameraStatus::Stopped: return "stopped";
+        case capture::CameraStatus::Starting: return "starting";
+        case capture::CameraStatus::Running: return "running";
+        case capture::CameraStatus::Lost: return "lost";
+        case capture::CameraStatus::Busy: return "busy";
+        case capture::CameraStatus::Error: return "error";
+    }
+    return "?";
+}
+
+capture::CameraStatus statusForError(ErrorCode code) noexcept {
+    switch (code) {
+        case ErrorCode::DeviceBusy: return capture::CameraStatus::Busy;
+        case ErrorCode::DeviceRemoved: return capture::CameraStatus::Lost;
+        default: return capture::CameraStatus::Error;
+    }
+}
+
+std::vector<capture::CameraMode> syntheticModes() {
+    using capture::CameraEncoding;
+    return {
+        {.size = {3840, 2160}, .rate = {30, 1}, .encoding = CameraEncoding::NV12},
+        {.size = {1920, 1080}, .rate = {60, 1}, .encoding = CameraEncoding::NV12},
+        {.size = {1280, 720}, .rate = {60, 1}, .encoding = CameraEncoding::NV12},
+    };
+}
+
+capture::CameraDeviceInfo syntheticDevice() {
+    return {.symbolicLink = std::wstring{detail::kSyntheticCameraLink}, .friendlyName = L"Danji Synthetic Camera"};
+}
+
+class Pipeline final : public EngineController {
+public:
+    Pipeline(std::unique_ptr<gpu::GpuDevice> device, const EngineOptions& options)
+        : options_(options), device_(std::move(device)), preferFrameRate_(options.preferFrameRate) {
+        vfx::registerBuiltinEffects(registry_);
+        status_.emergencyHotkey        = detail::defaultEmergencyHotkey();
+        status_.emergencyHotkeyDisplay = detail::hotkeyDisplay(status_.emergencyHotkey);
+    }
+
+    ~Pipeline() override {
+        watcher_.reset();  // no device callback after this
+        {
+            std::scoped_lock lock(queueMutex_);
+            stopping_ = true;
+        }
+        queueCv_.notify_all();
+        if (control_.joinable()) control_.join();  // closes the camera on its own thread
+        if (output_) output_->stop();
+        output_.reset();
+        preview_.reset();
+        log::info("engine: stopped");
+    }
+
+    Result<void> init() {
+        auto preview = output::PreviewSink::create(*device_, options_.previewSize);
+        if (!preview) return std::unexpected(preview.error());
+        preview_ = std::move(*preview);
+
+        auto engine = output::OutputEngine::create(*device_, router_, {.format = options_.output});
+        if (!engine) return std::unexpected(engine.error());
+        output_ = std::move(*engine);
+        output_->addSink(*preview_);
+        if (auto started = output_->start(); !started) return std::unexpected(started.error());
+
+        control_   = std::thread([this] { controlLoop(); });
+        controlId_ = control_.get_id();
+
+        auto watcher = capture::DeviceWatcher::create([this](capture::DeviceChange change, const std::wstring&) {
+            // Paths in these events do not always match Media Foundation's, so
+            // the control thread re-enumerates instead of comparing them.
+            post([this, change] { onDeviceChange(change); });
+        });
+        if (watcher) {
+            watcher_ = std::move(*watcher);
+        } else {
+            log::warn("engine: no camera hot-plug notifications ({}); replug needs a restart",
+                      watcher.error().message);
+        }
+        post([this] { openDefaultCamera(); });
+        return {};
+    }
+
+    // ---- Camera ----
+    std::vector<capture::CameraDeviceInfo> cameras() const override {
+        return call([this] { return listCameras(); });
+    }
+
+    Result<void> selectCamera(const std::wstring& symbolicLink) override {
+        return call([this, &symbolicLink]() -> Result<void> {
+            for (const auto& info : listCameras()) {
+                if (detail::sameDevice(info.symbolicLink, symbolicLink)) {
+                    wantedMode_.reset();
+                    return openCameraNow(info);
+                }
+            }
+            return makeError(ErrorCode::NotFound, "that camera is not connected");
+        });
+    }
+
+    std::vector<capture::CameraMode> cameraModes() const override {
+        return call([this] { return camera_ ? camera_->supportedModes() : std::vector<capture::CameraMode>{}; });
+    }
+
+    Result<void> setCameraMode(const capture::CameraMode& mode) override {
+        return call([this, &mode]() -> Result<void> {
+            if (!camera_) return makeError(ErrorCode::NotFound, "no camera is open");
+            const auto match = detail::findMode(camera_->supportedModes(), mode);
+            if (!match) return makeError(ErrorCode::InvalidArgument, "the camera does not offer that mode");
+            if (auto r = camera_->switchMode(*match); !r) return r;
+            wantedMode_   = *match;
+            statusDirty_ = true;
+            log::info("engine: camera mode {}x{} @ {:.2f}", match->size.width, match->size.height,
+                      match->rate.fps());
+            return {};
+        });
+    }
+
+    std::optional<capture::ControlRange> cameraControlRange(capture::CameraControl control) const override {
+        return call([this, control] {
+            return camera_ ? camera_->controlRange(control) : std::optional<capture::ControlRange>{};
+        });
+    }
+
+    Result<std::int32_t> cameraControl(capture::CameraControl control) const override {
+        return call([this, control]() -> Result<std::int32_t> {
+            if (!camera_) return makeError(ErrorCode::NotFound, "no camera is open");
+            return camera_->control(control);
+        });
+    }
+
+    Result<void> setCameraControl(capture::CameraControl control, std::int32_t value) override {
+        return call([this, control, value]() -> Result<void> {
+            if (!camera_) return makeError(ErrorCode::NotFound, "no camera is open");
+            auto r = camera_->setControl(control, value);
+            if (r && control == capture::CameraControl::PreferFrameRate) preferFrameRate_ = value != 0;
+            return r;
+        });
+    }
+
+    // ---- Output ----
+    void setOutputSource(output::OutputSource source) override {
+        router_.setSource(source);  // takes effect at the next output tick
+        log::info("engine: output source {}", source == output::OutputSource::Clean ? "Clean" : "Processed");
+        post([this] { statusDirty_ = true; });
+    }
+
+    Result<void> setEmergencyHotkey(const HotkeyBinding&) override {
+        return makeError(ErrorCode::Unsupported, "the global emergency hotkey arrives in M4");
+    }
+
+    // ---- Effects (the compositor arrives in M3; the stack is kept so the UI can edit it) ----
+    std::vector<vfx::EffectDescriptor> availableEffects() const override { return registry_.descriptors(); }
+
+    vfx::LayerStack layerStack() const override {
+        std::scoped_lock lock(stateMutex_);
+        return layerStack_;
+    }
+
+    void setLayerStack(vfx::LayerStack stack) override {
+        {
+            std::scoped_lock lock(stateMutex_);
+            layerStack_ = stack;
+        }
+        post([this, stack = std::move(stack)] { layerSubs_.invoke(stack); });
+    }
+
+    Subscription onLayerStackChanged(std::function<void(const vfx::LayerStack&)> callback) override {
+        return layerSubs_.add(std::move(callback));
+    }
+
+    void triggerEffect(const std::string& layerId) override {
+        log::debug("engine: trigger '{}' ignored until the compositor (M3)", layerId);
+    }
+
+    // ---- Gestures (M2) ----
+    std::vector<gesture::GestureDescriptor> availableGestures() const override { return {}; }
+
+    std::vector<gesture::GestureMapping> gestureMappings() const override {
+        std::scoped_lock lock(stateMutex_);
+        return mappings_;
+    }
+
+    void setGestureMappings(std::vector<gesture::GestureMapping> mappings) override {
+        std::scoped_lock lock(stateMutex_);
+        mappings_ = std::move(mappings);
+    }
+
+    // ---- Disappearance (M3) ----
+    void requestDisappear() override { log::debug("engine: disappearance arrives with the compositor (M3)"); }
+    void requestReappear() override {}
+    Result<void> captureBackgroundPlate() override {
+        return makeError(ErrorCode::Unsupported, "the background plate arrives with the compositor (M3)");
+    }
+    void clearBackgroundPlate() override {}
+
+    // ---- Preview ----
+    void setPreviewEnabled(bool enabled) override { preview_->setEnabled(enabled); }
+
+    Result<PreviewSurface> previewSurface() const override {
+        const auto handles = preview_->surface();
+        PreviewSurface surface;
+        surface.textures   = handles.textures;
+        surface.fence      = handles.fence;
+        surface.size       = handles.size;
+        surface.format     = gpu::PixelFormat::RGBA8_sRGB;
+        surface.generation = handles.generation;
+        return surface;
+    }
+
+    std::optional<PreviewFrame> latestPreviewFrame() const override {
+        const auto slot = preview_->latest();
+        if (!slot) return std::nullopt;
+        return PreviewFrame{.slot       = slot->slot,
+                            .fenceValue = slot->fenceValue,
+                            .generation = slot->generation,
+                            .info       = slot->info};
+    }
+
+    // ---- Status ----
+    EngineStatus status() const override {
+        std::scoped_lock lock(stateMutex_);
+        EngineStatus s     = status_;
+        s.requestedSource = router_.source();
+        return s;
+    }
+
+    Subscription onStatusChanged(std::function<void(const EngineStatus&)> callback) override {
+        return statusSubs_.add(std::move(callback));
+    }
+
+private:
+    using Task = std::move_only_function<void()>;
+
+    void post(Task task) const {
+        {
+            std::scoped_lock lock(queueMutex_);
+            queue_.push_back(std::move(task));
+        }
+        queueCv_.notify_one();
+    }
+
+    // Runs `f` on the control thread and returns its result.
+    template <class F>
+    auto call(F&& f) const -> std::invoke_result_t<F&> {
+        if (std::this_thread::get_id() == controlId_) return f();
+        std::packaged_task<std::invoke_result_t<F&>()> task(std::forward<F>(f));
+        auto result = task.get_future();
+        post([t = std::move(task)]() mutable { t(); });
+        return result.get();
+    }
+
+    void controlLoop() {
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        auto nextStatus   = steady_clock::now();
+        for (;;) {
+            std::deque<Task> tasks;
+            {
+                std::unique_lock lock(queueMutex_);
+                queueCv_.wait_until(lock, nextStatus, [this] { return stopping_ || !queue_.empty(); });
+                if (stopping_ && queue_.empty()) break;
+                tasks.swap(queue_);
+            }
+            for (auto& task : tasks) task();
+
+            const auto now = steady_clock::now();
+            if (now >= nextStatus) {
+                retryCamera(now);
+                statusDirty_ = true;
+                nextStatus   = now + options_.statusInterval;
+            }
+            if (statusDirty_) publishStatus();
+        }
+        closeCamera();
+        if (SUCCEEDED(com)) ::CoUninitialize();
+    }
+
+    // ---- Control thread only ----
+    std::vector<capture::CameraDeviceInfo> listCameras() const {
+        std::vector<capture::CameraDeviceInfo> list;
+        if (!options_.realCameras) {
+            if (options_.syntheticCamera) list.push_back(syntheticDevice());
+            return list;
+        }
+        if (auto found = capture::enumerateCameras()) {
+            list = std::move(*found);
+        } else {
+            log::warn("engine: camera enumeration failed: {}", found.error().message);
+        }
+        if (options_.syntheticCamera) list.push_back(syntheticDevice());
+        return list;
+    }
+
+    void openDefaultCamera() {
+        auto list = listCameras();
+        std::erase_if(list, [](const auto& c) { return detail::sameDevice(c.symbolicLink, detail::kSyntheticCameraLink); });
+        auto pick = detail::pickDefaultCamera(list);
+        if (!pick && options_.syntheticCamera) pick = syntheticDevice();
+        if (!pick) {
+            log::info("engine: no camera connected; waiting for one");
+            idleStatus_  = capture::CameraStatus::Stopped;
+            statusDirty_ = true;
+            return;
+        }
+        (void)openCameraNow(*pick);
+    }
+
+    Result<void> openCameraNow(const capture::CameraDeviceInfo& info) {
+        closeCamera();
+        selected_        = info;
+        lastOpenAttempt_ = steady_clock::now();
+        statusDirty_     = true;
+
+        std::unique_ptr<capture::ICameraSource> camera;
+        if (detail::sameDevice(info.symbolicLink, detail::kSyntheticCameraLink)) {
+            camera = capture::makeSyntheticCamera(syntheticModes());
+        } else {
+            auto opened = capture::openCamera(info);
+            if (!opened) {
+                idleStatus_ = statusForError(opened.error().code);
+                log::warn("engine: cannot open {}: {}", detail::utf8(info.friendlyName), opened.error().message);
+                return std::unexpected(opened.error());
+            }
+            camera = std::move(*opened);
+        }
+
+        const auto modes = camera->supportedModes();
+        auto mode        = wantedMode_ ? detail::findMode(modes, *wantedMode_) : std::nullopt;
+        if (!mode) mode = detail::pickDefaultMode(modes, options_.output);
+        if (!mode) {
+            idleStatus_ = capture::CameraStatus::Error;
+            return makeError(ErrorCode::Unsupported, "the camera offers no video mode");
+        }
+
+        auto* output    = output_.get();
+        auto* delivered = &delivered_;
+        auto started    = camera->start(
+            *mode,
+            [output, delivered](capture::CameraFramePtr frame) {
+                delivered->fetch_add(1, std::memory_order_relaxed);
+                output->submitCameraFrame(std::move(frame));
+            },
+            [this](capture::CameraStatus s, const Error* error) {
+                post([this, s, message = error != nullptr ? error->message : std::string{}] {
+                    onCameraStatus(s, message);
+                });
+            });
+        if (!started) {
+            idleStatus_ = statusForError(started.error().code);
+            log::warn("engine: cannot start {}: {}", detail::utf8(info.friendlyName), started.error().message);
+            return std::unexpected(started.error());
+        }
+        camera_     = std::move(camera);
+        wantedMode_ = *mode;  // a reopen after a replug restores it
+
+        if (preferFrameRate_ && camera_->controlRange(capture::CameraControl::PreferFrameRate)) {
+            if (auto r = camera_->setControl(capture::CameraControl::PreferFrameRate, 1); !r) {
+                log::warn("engine: prefer frame rate not applied: {}", r.error().message);
+            }
+        }
+        log::info("engine: camera {} at {}x{} @ {:.2f}", detail::utf8(info.friendlyName), mode->size.width,
+                  mode->size.height, mode->rate.fps());
+        return {};
+    }
+
+    void closeCamera() noexcept {
+        if (!camera_) return;
+        camera_->stop();
+        camera_.reset();  // restores PreferFrameRate's exposure settings
+        idleStatus_  = capture::CameraStatus::Stopped;
+        statusDirty_ = true;
+    }
+
+    capture::CameraStatus cameraStatus() const noexcept {
+        return camera_ ? camera_->status() : idleStatus_;
+    }
+
+    bool selectedIsPresent() const {
+        if (!selected_) return false;
+        for (const auto& info : listCameras()) {
+            if (detail::sameDevice(info.symbolicLink, selected_->symbolicLink)) return true;
+        }
+        return false;
+    }
+
+    void onCameraStatus(capture::CameraStatus status, const std::string& message) {
+        statusDirty_ = true;
+        if (status == capture::CameraStatus::Running || status == capture::CameraStatus::Starting ||
+            status == capture::CameraStatus::Stopped) {
+            log::info("engine: camera {}", statusName(status));
+        } else {
+            log::warn("engine: camera {}{}{}", statusName(status), message.empty() ? "" : ": ", message);
+        }
+    }
+
+    void onDeviceChange(capture::DeviceChange change) {
+        if (change == capture::DeviceChange::Removed) {
+            if (camera_ && !selectedIsPresent()) {
+                log::warn("engine: {} unplugged", detail::utf8(selected_->friendlyName));
+                closeCamera();
+                idleStatus_ = capture::CameraStatus::Lost;
+            }
+            return;
+        }
+        const auto status = cameraStatus();
+        if (status == capture::CameraStatus::Running || status == capture::CameraStatus::Starting) return;
+        if (!selected_) {
+            openDefaultCamera();
+        } else if (selectedIsPresent()) {
+            log::info("engine: {} is back; reopening", detail::utf8(selected_->friendlyName));
+            (void)openCameraNow(*selected_);
+        }
+    }
+
+    // A camera held by another app, or one that failed without being unplugged,
+    // is reopened every busyRetry.
+    void retryCamera(steady_clock::time_point now) {
+        if (!selected_ || now - lastOpenAttempt_ < options_.busyRetry) return;
+        const auto status = cameraStatus();
+        if (status != capture::CameraStatus::Busy && status != capture::CameraStatus::Lost) return;
+        if (!selectedIsPresent()) return;
+        log::info("engine: retrying {} ({})", detail::utf8(selected_->friendlyName), statusName(status));
+        (void)openCameraNow(*selected_);
+    }
+
+    void publishStatus() {
+        statusDirty_ = false;
+        const auto stats = output_->stats();
+        EngineStatus s;
+        {
+            std::scoped_lock lock(stateMutex_);
+            s = status_;
+        }
+        s.camera     = cameraStatus();
+        s.cameraMode = camera_ ? camera_->currentMode() : std::nullopt;
+        s.captureFps = camera_ ? camera_->deliveredFrameRate() : 0.f;
+        s.droppedFrames =
+            detail::droppedFrames(delivered_.load(std::memory_order_relaxed), stats.cameraFrames);
+        s.requestedSource = router_.source();
+        s.effectiveSource = stats.effectiveSource;
+        s.outputFault     = OutputFault::None;
+        s.outputFps       = stats.outputFps;
+        if (const auto now = steady_clock::now(); now >= nextStatsLog_) {
+            nextStatsLog_ = now + std::chrono::seconds{10};
+            log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}",
+                      statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames);
+        }
+        {
+            std::scoped_lock lock(stateMutex_);
+            status_ = s;
+        }
+        statusSubs_.invoke(s);
+    }
+
+    EngineOptions                         options_;
+    std::unique_ptr<gpu::GpuDevice>       device_;
+    output::OutputRouter                  router_;
+    std::unique_ptr<output::PreviewSink>  preview_;
+    std::unique_ptr<output::OutputEngine> output_;
+
+    // Control thread and its queue.
+    mutable std::mutex              queueMutex_;
+    mutable std::condition_variable queueCv_;
+    mutable std::deque<Task>        queue_;
+    bool                            stopping_ = false;
+    std::thread                     control_;
+    std::thread::id                 controlId_;
+    std::unique_ptr<capture::DeviceWatcher> watcher_;
+
+    // Owned by the control thread.
+    std::unique_ptr<capture::ICameraSource>  camera_;
+    std::optional<capture::CameraDeviceInfo> selected_;
+    std::optional<capture::CameraMode>       wantedMode_;
+    capture::CameraStatus                    idleStatus_ = capture::CameraStatus::Stopped;  // when camera_ is null
+    steady_clock::time_point                 lastOpenAttempt_{};
+    bool                                     preferFrameRate_ = true;
+    bool                                     statusDirty_     = true;
+    steady_clock::time_point                 nextStatsLog_    = steady_clock::now() + std::chrono::seconds{3};
+
+    std::atomic<std::uint64_t> delivered_{0};  // camera frames received (capture thread)
+
+    // Shared with the UI.
+    mutable std::mutex                    stateMutex_;
+    EngineStatus                          status_;
+    vfx::LayerStack                       layerStack_;
+    std::vector<gesture::GestureMapping>  mappings_;
+    vfx::EffectRegistry                   registry_;  // read-only after construction
+    detail::CallbackList<EngineStatus>    statusSubs_;
+    detail::CallbackList<vfx::LayerStack> layerSubs_;
+};
+
+}  // namespace
+
+Result<std::unique_ptr<EngineController>> createEngine(std::unique_ptr<gpu::GpuDevice> device,
+                                                       const EngineOptions& options) {
+    if (!device) return makeError(ErrorCode::InvalidArgument, "createEngine needs a GPU device");
+    auto pipeline = std::make_unique<Pipeline>(std::move(device), options);
+    if (auto r = pipeline->init(); !r) return std::unexpected(r.error());
+    log::info("engine: started");
+    return pipeline;
+}
+
+}  // namespace danji::app
