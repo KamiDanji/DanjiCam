@@ -23,7 +23,7 @@
 - `deliveredFrameRate()` is measured over the last second. If it is below the mode's rate, the camera is lengthening exposure (R-03b). Suggest `PreferFrameRate`.
 - Status transitions: `Stopped → Starting → Running`, and `Running →` one of:
   - `Lost`: unplugged.
-  - `Busy`: another app holds the camera, or holds it in a different mode. Frame Server shares only the active mode.
+  - `Busy`: the camera would not start streaming. Usually another app holds it in a different mode (Frame Server shares only the active mode). A camera left stuck by a crashed app reports the same error; replugging it clears that.
   - `Error`.
 
   The source does not reopen by itself. The pipeline reopens on a `DeviceWatcher` `Arrived` event for the same symbolic link. The output stays alive in every state (ARCHITECTURE §10).

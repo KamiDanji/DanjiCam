@@ -87,7 +87,7 @@ std::unexpected<Error> openError(HRESULT hr, const char* what) {
     }
     if (isBusy(hr)) {
         return makeError(ErrorCode::DeviceBusy,
-                         std::format("{}: another application is using the camera in a different mode", what), hr);
+                         std::format("{}: the camera would not start streaming (another app may hold it in a different mode; replugging it can help)", what), hr);
     }
     return makeHResultError(hr, what);
 }
@@ -141,7 +141,7 @@ class ReaderCallback final
 public:
     explicit ReaderCallback(std::shared_ptr<StreamState> state) : state_(std::move(state)) {}
 
-    STDMETHODIMP OnReadSample(HRESULT hr, DWORD /*stream*/, DWORD flags, LONGLONG /*timestamp*/,
+    STDMETHODIMP OnReadSample(HRESULT hr, DWORD /*stream*/, DWORD flags, LONGLONG timestamp,
                               IMFSample* sample) override {
         StreamState& s = *state_;
         ComPtr<IMFSourceReader> reader;
@@ -158,7 +158,7 @@ public:
             s.setStatus(next, &error);
             return S_OK;  // not re-armed; the pipeline reopens on device arrival
         }
-        if (sample != nullptr) deliver(s, sample);
+        if (sample != nullptr) deliver(s, sample, timestamp);
         if (reader) {
             if (const HRESULT r = reader->ReadSample(kStream, 0, nullptr, nullptr, nullptr, nullptr); FAILED(r)) {
                 const Error error = openError(r, "ReadSample").error();
@@ -178,7 +178,7 @@ public:
     STDMETHODIMP OnEvent(DWORD, IMFMediaEvent*) override { return S_OK; }
 
 private:
-    static void deliver(StreamState& s, IMFSample* sample) {
+    static void deliver(StreamState& s, IMFSample* sample, LONGLONG sampleTime) {
         const Timestamp arrival = Clock::now();
         auto frame = std::make_shared<LockedFrame>();
         DWORD bufferCount = 0;
@@ -206,16 +206,25 @@ private:
         const auto rows = static_cast<std::size_t>(s.size.height);
         if (pitch <= 0 || static_cast<std::size_t>(pitch) * rows * 3 / 2 > length) return;  // unexpected layout
 
+        // Capture time, best source first: the device reference time, then the
+        // sample time when it is on the MF system clock (QPC), then arrival.
         UINT64 qpc = 0;
+        const char* source = "arrival time";
         Timestamp captureTime = arrival;
         if (SUCCEEDED(sample->GetUINT64(kDeviceReferenceSystemTime, &qpc)) && qpc != 0) {
             captureTime = detail::fromMfTime(static_cast<long long>(qpc));
+            source = "device reference time";
+        } else if (const auto t = detail::fromMfTime(sampleTime);
+                   t <= arrival && arrival - t < std::chrono::milliseconds{500}) {
+            captureTime = t;
+            source = "sample time";
         }
         if (!s.loggedClock) {
             s.loggedClock = true;
-            log::info("capture: first frame {}x{} pitch {}, capture-to-arrival {:.2f} ms ({})", s.size.width,
-                      s.size.height, pitch, std::chrono::duration<double, std::milli>(arrival - captureTime).count(),
-                      qpc != 0 ? "device reference time" : "arrival time");
+            log::info("capture: first frame {}x{} pitch {}, capture-to-arrival {:.2f} ms ({}; sample time {} vs system {})",
+                      s.size.width, s.size.height, pitch,
+                      std::chrono::duration<double, std::milli>(arrival - captureTime).count(), source, sampleTime,
+                      ::MFGetSystemTime());
         }
 
         frame->id = FrameId{s.nextId.fetch_add(1, std::memory_order_relaxed)};

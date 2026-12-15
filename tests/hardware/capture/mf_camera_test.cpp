@@ -71,7 +71,7 @@ TEST_F(MfCameraTest, StreamsNv12FramesWithEngineClockTimestamps) {
     }
     if (camera.status() == CameraStatus::Busy) {
         camera.stop();
-        GTEST_SKIP() << "another application holds the camera in a different mode";
+        GTEST_SKIP() << "camera would not start streaming (busy in another app, or stuck: replug it)";
     }
     EXPECT_EQ(camera.status(), CameraStatus::Running);
     camera.stop();
@@ -108,7 +108,7 @@ TEST_F(MfCameraTest, ControlsReadAndPreferFrameRateRestoresExposure) {
     std::this_thread::sleep_for(500ms);
     if (camera.status() == CameraStatus::Busy) {
         camera.stop();
-        GTEST_SKIP() << "another application holds the camera in a different mode";
+        GTEST_SKIP() << "camera would not start streaming (busy in another app, or stuck: replug it)";
     }
     ASSERT_TRUE(camera.setControl(CameraControl::PreferFrameRate, 1).has_value());
     EXPECT_EQ(*camera.control(CameraControl::PreferFrameRate), 1);
