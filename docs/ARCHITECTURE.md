@@ -1,0 +1,340 @@
+# Danji Cam — Technical Architecture
+
+| Field | Value |
+|---|---|
+| Status | Draft v0.1, awaiting approval |
+| Date | 2026-12-15 |
+| Requirements | `PRD.md` (FR-xx / EM-xx IDs referenced throughout) |
+| Decisions | `decisions/ADR-*.md` |
+| Interfaces | `include/danji/**`, documented in `api/` |
+
+Items marked **[PENDING Pn]** depend on prototype *n* in `RISKS_AND_PROTOTYPES.md` and are not committed.
+
+---
+
+## 1. System context
+
+```mermaid
+flowchart LR
+    Brio[Logitech Brio 4K<br/>UVC] -->|USB 3| MF[Media Foundation<br/>capture]
+    subgraph APP["danjicam.exe (user session)"]
+        MF --> Engine[Danji Engine]
+        UI[Qt 6 Studio UI] <--> Engine
+    end
+    Engine -->|frame transport<br/>[PENDING P3]| VCS
+    subgraph FS["Windows Camera Frame Server (svchost, LocalService, Session 0)"]
+        VCS[danjicam_vcam.dll<br/>MF media source]
+    end
+    VCS --> Discord[Discord / any camera app]
+    Game[Game<br/>exclusive / borderless FS] -. no interaction .- APP
+```
+
+Danji Cam never interacts with the game process (FR-18). The only shared resources are the GPU, the CPU and the hotkey message (`RegisterHotKey`).
+
+## 2. Process model (ADR-0002)
+
+| Process | Binary | Contents | Notes |
+|---|---|---|---|
+| Studio and engine | `danjicam.exe` | Qt UI, capture, tracking, VFX, compositor, output router, preview | A single process keeps GPU sharing simple. The engine is a Qt-free library that the UI hosts. |
+| Virtual camera source | `danjicam_vcam.dll` | A minimal COM Media Foundation media source | Loaded by the Windows Frame Server (LocalService, Session 0) and also in-process by apps probing the camera. **No Qt, no ML, no engine code.** It only reads frames from the transport and emits samples. |
+
+Why the engine is not a separate process: one process means one D3D11 device for capture, compositing and preview, with no cross-process GPU synchronization except at the virtual camera boundary, which is a hard boundary anyway. Moving the engine into a headless background process later remains possible because the engine is a library with no UI dependency.
+
+## 3. Repository layout
+
+```
+apps/danjicam/            Qt application entry point, composition root
+include/danji/<subsystem>/ Public interfaces (contracts between subsystems)
+src/core/                 Time, ids, errors, bounded queues, logging, config
+src/gpu/                  D3D11 device, texture pool, shader loading, fences, color conversion
+src/capture/              Media Foundation camera capture, Brio controls, mode selection
+src/tracking/             Inference runtime adapter, body, face, hand, segmentation pipelines
+src/gesture/              Gesture recognizer and gesture→action mapping
+src/vfx/                  Effect implementations, layer stack, asset library   (Antigravity)
+src/compositor/           Layer compositing, disappearance, background plate
+src/output/               Output router (Clean/Processed), NV12 conversion, sinks
+src/vcam/                 Virtual camera media source DLL and transport   [PENDING P3/P4]
+src/ui/                   Qt Quick studio UI, effect editor, preview item   (Antigravity)
+src/app/                  Engine orchestration: Pipeline, Governor, Hotkeys, Settings
+tests/unit/ tests/gpu/ tests/integration/
+tools/                    Build scripts, prototype spikes, asset tools
+resources/                Shaders (HLSL), models, default presets, icons
+docs/                     PRD, architecture, ADRs, API docs, status
+```
+
+Dependency rule (enforced by CMake target links):
+
+```
+core ← gpu ← capture
+core ← gpu ← tracking ← gesture
+core ← gpu ← vfx ← compositor ← output
+app  → all engine libs           ui → app (Qt only here and in apps/)
+vcam → core (transport protocol only), never → gpu/app/ui
+```
+
+No engine library links Qt. Subsystems interact only through the headers in `include/danji/`.
+
+## 4. Subsystems and boundaries
+
+Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thread** and **failure behavior**. Interfaces are in `include/danji/<subsystem>/` and documented in `docs/api/`.
+
+### 4.1 Core (`danji::core`)
+- Responsibility: shared vocabulary types and primitives.
+- Owns: `Timestamp` (steady_clock, QPC-based), `FrameId`, `Error`/`Result<T>` (`std::expected`), `BoundedQueue<T>`, `LatestValue<T>` (single-slot mailbox), logging facade, settings serialization.
+- No Windows GPU types.
+
+### 4.2 GPU (`danji::gpu`)
+- Responsibility: one D3D11 device (feature level 11_1, `ID3D11Device5` for fences), texture pooling, shader loading, common GPU passes (format conversion, scaling).
+- Owns: the device, the immediate context (used only on the render thread), `TexturePool`, compiled shader cache.
+- Device creation follows the adapter preference (the adapter the Brio decodes on, else the high-performance adapter). WARP is available for tests and CI.
+- Failure: on `DXGI_ERROR_DEVICE_REMOVED` it raises a `DeviceLost` event. The Pipeline then recreates the device and all GPU resources (§10).
+
+### 4.3 Capture (`danji::capture`) — FR-06, FR-07
+- Responsibility: enumerate cameras, select a mode, run Media Foundation capture, apply camera controls, deliver GPU frames.
+- Interface: `ICameraSource` (real Media Foundation implementation plus `SyntheticCameraSource` for tests).
+- Output: `GpuFramePtr` (a D3D11 texture from the pool, plus capture timestamp and frame ID) delivered to a callback on the capture thread. The callback must not block. The Pipeline pushes into a bounded queue (capacity 2, drop-oldest).
+- Formats: MJPEG for 2160p30 and 1080p60 (needs a decode step, **[PENDING P1]**: hardware vs CPU decode), and YUY2/NV12 where the camera offers them. Conversion to the engine's working format (RGBA16F linear or RGBA8 sRGB, see ADR-0003) runs on the GPU.
+- Controls: exposure, white balance, focus, field of view, anti-flicker, through `IAMCameraControl`/`IAMVideoProcAmp` or the `KSPROPERTY` equivalents. The background plate (FR-12) needs exposure and white balance locked.
+- Failure: device unplug or loss → `CameraStatus::Lost` event. Output keeps running from the last frame, then switches to a "camera unavailable" frame (§10).
+
+### 4.4 Tracking (`danji::tracking`) — FR-09
+- Responsibility: produce a timestamped `TrackingResult` (body, face, hands, expressions, segmentation mask) for a camera frame.
+- Interface: `ITrackingEngine::submit(frame)` (non-blocking, latest-wins) and `latest()`, which returns `shared_ptr<const TrackingResult>`.
+- Internals (private to `src/tracking`): an inference backend adapter wrapping ONNX Runtime **[PENDING P5/P6 for the execution provider and models]**, preprocessing on the GPU (crop, resize, normalize into a tensor-layout buffer), and post-processing (decoding, ROI tracking, temporal smoothing with a One-Euro filter).
+- Model output uses canonical Danji types (`BodyJoint` enum, 21-point hand, `Expression` enum). Model-specific layouts are mapped inside adapters, so the rest of the system does not depend on which model wins (TECHNOLOGY_EVALUATION §6).
+- Rate: decoupled from rendering. Typical rates: body 30 Hz, hands 30 Hz on ROI crops, face 30 Hz on an ROI crop, segmentation 30 Hz.
+- Thread: its own inference thread or threads. Results are published through `LatestValue`.
+- Failure: inference errors produce an empty result flagged `degraded`. Effects that depend on tracking fade out, and the output never stalls.
+
+### 4.5 Gesture (`danji::gesture`) — FR-10, FR-12
+- Responsibility: turn a stream of `TrackingResult`s into `GestureEvent`s (Begin/Hold/End with confidence), and turn events into `Action`s through user mappings.
+- Recognizer: rule-based on landmarks (finger states, poses, motion trajectories) with hysteresis and minimum hold times. An optional learned classifier can be added later behind the same interface.
+- Mapping: `GestureMapping { gesture id, phase, conditions → Action }`, serialized to JSON in presets.
+- Actions: `TriggerEffect`, `ToggleLayer`, `SetLayerParam`, `Disappear`, `Reappear`, `SwitchPreset`. **The emergency output toggle is not a mappable action by default (Q-05).**
+- Thread: runs on the tracking-result consumer side (the app's control thread). It is pure CPU and deterministic, so it can be unit-tested with recorded tracking data.
+
+### 4.6 VFX (`danji::vfx`) — FR-11, FR-13. Owner: Antigravity.
+- Responsibility: effect implementations, the parameter schema, the asset library and the layer stack model.
+- Interface: `IEffect` (prepare once, render per frame into a target with access to tracking, time and params) and `EffectFactory` registration. `LayerStack` is a value type snapshotted per frame (copy-on-write) so the UI can edit while the render thread reads.
+- Assets: decoded with WIC (images) into pooled GPU textures. Imports are validated (size limits, format whitelist).
+- Effects may not: read back to the CPU, block, create device-wide state, or keep references to frames after `render` returns.
+
+### 4.7 Compositor (`danji::compositor`) — FR-11, FR-12
+- Responsibility: produce the **Processed** frame from the camera frame, the tracking result (interpolated to the output timestamp), the layer stack snapshot, the disappearance state and the background plate.
+- Steps: camera → [disappearance fill using matte and plate] → layers in order (each effect renders and blends) → output-space conversion.
+- Interface: `Compositor::compose(const CompositorInput&) -> Result<GpuFramePtr>`.
+- Owns: the background plate, the disappearance state machine (§8), intermediate render targets (pooled).
+- Failure: any error returns `Error`. The output router treats a missing Processed frame per policy (§7.4). The compositor never blocks the router.
+
+### 4.8 Output (`danji::output`) — FR-08, FR-14, FR-20
+- Responsibility: select Clean or Processed (§7), convert to the sink format (NV12 1080p), pace at 60 Hz, and fan out to sinks (virtual camera, preview).
+- `OutputRouter` holds the atomic `OutputSource` selection. It is the only place the selection is read.
+- `IVideoSink`: `VirtualCameraSink` **[PENDING P3/P4]**, `PreviewSink` (shared texture to the Qt preview), `NullSink`/`CaptureSink` (tests).
+
+### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. [PENDING P3/P4]
+- `danjicam_vcam.dll`: a COM media source (`IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl`, `IMFGetService`) that is registered in HKLM and activated by the Frame Server once `danjicam.exe` calls `MFCreateVirtualCamera(... MFVirtualCameraLifetime_System or _Session ...)` and `Start()`.
+- The source exposes media types 1080p60 NV12 (primary) plus Q-08 extras.
+- When the app is not running, the source emits a static "Danji Cam offline" frame instead of failing. This keeps consumers such as Discord from erroring.
+- **Frame transport** between the app (user session) and the source (Session 0, LocalService) is the main open problem. Candidates, in order of preference:
+  1. Shared D3D11 texture ring (NT handles) with a D3D11 fence or keyed mutex, plus a shared-memory control block. Needs a cross-session handle or naming scheme that LocalService can open. **Unverified.**
+  2. CPU shared-memory NV12 ring (`CreateFileMapping` in the `Global\` namespace with an explicit DACL granting LocalService access, created by the side holding the needed privilege). This costs one GPU→CPU readback of about 3.1 MB per frame (~187 MB/s) and one upload inside the source. This readback is *necessary* under the "no unnecessary readbacks" principle.
+  3. A named-pipe or ALPC channel for control messages only (always needed, regardless of the frame path).
+- The transport protocol (header layout, versioning, sequence numbers, timestamps, heartbeat) is defined in `src/vcam/transport_protocol.h` after P3. It is shared by both binaries and has no other dependencies.
+
+### 4.10 Preview and Studio UI (`src/ui`) — FR-03, FR-13. Owner: Antigravity.
+- Qt 6 Quick on the D3D11 RHI backend. The preview is a `QQuickRhiItem` (or a native child HWND swap chain, **[PENDING P7]**) that shows the router's preview texture, shared through an NT handle and a fence.
+- The preview shows what the virtual camera emits (post-router), with a selector for Clean or Processed. A source indicator is always visible (EM acceptance criterion 5).
+- The UI talks to the engine only through `app::EngineController` (command queue plus observable state). It never touches GPU resources directly.
+
+### 4.11 App (`src/app`) — orchestration
+- `Pipeline`: owns all subsystems, threads, queues and lifetimes, in the composition order in §5.
+- `Governor`: adapts quality to the measured budget (§9).
+- `HotkeyService`: `RegisterHotKey` on a dedicated message-only window thread (ADR-0011).
+- `SettingsStore`: JSON in `%APPDATA%\DanjiCam`, versioned, validated.
+
+## 5. Threads, frame flow and timing (ADR-0012)
+
+```mermaid
+sequenceDiagram
+    participant Cap as Capture thread (MF)
+    participant Q as BoundedQueue(2, drop-oldest)
+    participant Trk as Tracking thread(s)
+    participant R as Render thread (60 Hz clock)
+    participant Out as Sinks (vcam, preview)
+    Cap->>Q: GpuFramePtr {id, t_capture}
+    Q->>R: latest frame
+    R->>Trk: submit(frame) (latest-wins)
+    Trk-->>R: LatestValue<TrackingResult>
+    R->>R: Clean = convert(frame)
+    R->>R: Processed = compose(frame, tracking@t_out) [skipped when Clean selected]
+    R->>Out: route(selected) → NV12 → push
+```
+
+| Thread | MMCSS task | Work | Blocking allowed |
+|---|---|---|---|
+| UI (Qt main) | none | UI, editor | Qt event loop only |
+| Hotkey | none | `RegisterHotKey` message loop → `OutputRouter::setSource` | no |
+| Capture | "Capture" | MF callbacks, MJPEG decode handoff, upload/convert submit | no |
+| Tracking (1..n) | "Capture" (lower priority) | Inference | waits on inference only |
+| Render / Output | "Playback" | Composition, routing, conversion, sink push | waits on the 60 Hz waitable timer only |
+
+- **Clock:** the render thread is driven by a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) at the output rate. It is **not** driven by camera arrival. When no new camera frame has arrived (2160p30 mode, or a camera hiccup), the latest frame is reused and effects still advance with output time.
+- **Timestamps:** every frame carries `t_capture`, the MF sample time mapped to the `steady_clock` (QPC) domain, and every output sample carries `t_out`. Tracking results carry their source `t_capture`. The compositor extrapolates landmarks from `t_capture` to `t_out` to hide inference latency. Nothing uses wall-clock time.
+- **Queues:** all inter-thread frame queues are bounded (capacity ≤ 3) with drop-oldest. Tracking and control use single-slot `LatestValue`. No queue grows without bound, and back-pressure never reaches the capture driver.
+- **GPU sync:** one device, one immediate context, owned by the render thread. Capture uploads use a deferred-free path (the MF D3D11-aware source reader writes into textures on the same device through `IMFDXGIDeviceManager`) and are synchronized with an `ID3D11Fence`.
+
+## 6. GPU resource management
+
+### 6.1 Pooling
+`TexturePool` keys on (width, height, format, bind flags, misc flags). `GpuFramePtr` is a `std::shared_ptr<GpuFrame>` with a deleter that returns the texture to the pool. Steady state performs **zero** resource creations per frame. This is asserted in debug builds by a per-frame creation counter.
+
+### 6.2 Working formats
+- Camera input: NV12/YUY2 (or decoded MJPEG) → converted once on the GPU into the working format.
+- Working format: `R16G16B16A16_FLOAT` linear for composition. Glow and additive effects need headroom. This costs about 16.6 MB per 1080p target and is confirmed in P2 against an RGBA8 sRGB budget.
+- Output: NV12 1920×1080 (BT.709, limited range, **[PENDING P4]**: verify what consumers expect).
+
+### 6.3 Transfers (allowed list)
+| Transfer | Why necessary |
+|---|---|
+| MJPEG bitstream CPU→GPU or CPU decode → upload | The camera delivers compressed frames. Avoided if MF hardware decode runs on our device (P1). |
+| Output NV12 GPU→CPU (only if the vcam transport is CPU shared memory) | Cross-session transport (P3, option 2). |
+| Small tracking tensors GPU→CPU | Only if the chosen execution provider cannot take D3D11 or CUDA-shared input (P5). |
+| Asset upload | Load time only. |
+
+Any other readback is a defect.
+
+## 7. Clean / Processed output switching (FR-20, EM-01..04, ADR-0010)
+
+### 7.1 Placement
+The selection happens in the `OutputRouter`, the **last** stage before format conversion and sinks. Both sources derive from the same captured frame, so switching is frame-accurate and never touches capture.
+
+```mermaid
+flowchart LR
+    CAP[Capture] --> F[Camera frame<br/>GpuFramePtr]
+    F --> CLEAN[Clean path:<br/>color convert + scale only]
+    F --> TRK[Tracking]
+    F --> COMP[Compositor<br/>VFX layers + disappearance]
+    TRK --> COMP
+    CLEAN --> ROUTER{OutputRouter<br/>atomic OutputSource}
+    COMP --> ROUTER
+    ROUTER --> NV12[NV12 convert] --> VCAM[Virtual camera sink]
+    ROUTER --> PREV[Preview sink]
+    HK[Ctrl+Alt+0<br/>HotkeyService] -->|setSource| ROUTER
+    UIB[UI button] -->|setSource| ROUTER
+```
+
+### 7.2 Invariants
+1. **Capture never stops** because of an output source change (EM-02). The router has no reference to the camera source.
+2. **The Clean path does not depend on the compositor, VFX, tracking or gesture.** It uses only `gpu::ColorConverter`. A fault in any of those subsystems cannot block Clean output.
+3. **Bypass:** while `OutputSource::Clean` is selected, the render thread does **not** call `Compositor::compose` (EM-02 "bypass"). Tracking and gesture recognition keep running, so (a) switching back to Processed is instant with warm state, and (b) the disappearance state machine keeps its state.
+4. **Independence from disappearance (EM-04):** `OutputSource` and `PresenceState` are separate variables owned by different components (`OutputRouter` and `Compositor`). No code path writes one in response to the other. Clean output always shows the real camera, including the user, even when Processed is in the Disappeared state. That is the purpose of the emergency toggle.
+5. **Latency:** the hotkey thread sets an `std::atomic<OutputSource>`. The render thread reads it once per output tick, so the switch takes effect on the next output frame (≤ 16.7 ms at 60 Hz after the app receives `WM_HOTKEY`).
+6. **Visibility:** the router publishes the effective source in each output frame's metadata. The UI shows it, and logs record it.
+
+### 7.3 Inputs
+| Input | Default | Notes |
+|---|---|---|
+| Global hotkey | Ctrl+Alt+0 (EM-03) | `RegisterHotKey(MOD_CONTROL\|MOD_ALT\|MOD_NOREPEAT, '0')`, configurable. On a registration conflict the UI warns and offers a rebind. Engineering never silently changes the default. |
+| UI toggle | Always visible in the studio | |
+| Gesture | **Not mappable by default** (Q-05) | |
+| Tray menu | Yes | Works when the main window is hidden. |
+
+### 7.4 Fault policy (pending Q-05)
+If the compositor fails or misses its deadline (no Processed frame within 1 output interval):
+- Proposed: emit Clean for that tick (`effective = Clean`, `requested = Processed`) and show "Processed degraded" in the UI. After N consecutive failures, latch to Clean until the user acts.
+- This is *automatic fallback*, which differs from the user's emergency toggle. It is reported separately so the two are never confused.
+
+### 7.5 Tests (required in M3/M4)
+- Unit: router selection, hotkey → atomic latency, disappearance state unchanged across toggles.
+- Integration: with a synthetic camera, frame IDs keep incrementing through 1000 toggles, and the compositor call count is zero while Clean is selected.
+- Fault injection: a compositor that throws or sleeps still yields Clean output at 60 Hz.
+
+## 8. Disappearance (FR-12)
+
+State machine owned by the `Compositor`, driven by gesture `Action`s:
+
+```
+Visible --Disappear--> Disappearing (transition VFX, t≈0.3–1 s) --> Disappeared
+Disappeared --Reappear--> Reappearing (transition VFX) --> Visible
+```
+- **Persistent:** `Disappeared` is left only by a `Reappear` action. There is no timeout, and it survives camera mode switches and Clean/Processed toggles. Whether it survives an app restart is open (Q-04).
+- **Rendering:** processed = plate × matte + camera × (1 − matte), with matte dilation and feathering, followed by the layer stack (effects may still draw where the user is, for example a lingering aura).
+- **Background plate:** captured on request (the user steps out) or built up incrementally from pixels the matte marks as background. Exposure and white balance are locked while a plate is active, because auto-exposure drift makes the fill visible.
+- **Reappearance gesture while invisible:** tracking runs on the raw camera frame, so it sees the user even while the user is removed from Processed.
+
+## 9. Gaming compatibility and resource management (FR-17, FR-18, FR-19)
+
+### 9.1 Non-interference guarantees
+- No DLL injection, no `SetWindowsHookEx` (including `WH_KEYBOARD_LL`), no overlay windows, no desktop drawing. Enforced by a CI banned-API check (ADR-0011).
+- Global shortcut through `RegisterHotKey`. It does not depend on the foreground window, so it works when a game in exclusive or borderless fullscreen has focus. **[PENDING P8]** to verify with elevated or anti-cheat-protected games and games using raw input.
+- Danji Cam does not present to the screen while minimized (preview paused). The virtual camera output does not depend on any window being visible.
+
+### 9.2 Why fullscreen does not break output
+The output path never presents to a display. It renders offscreen and passes frames to the Frame Server, so exclusive fullscreen flips, mode changes and DWM composition changes do not affect it. Risks come from **GPU and CPU contention** and from **OS deprioritization**, which the following sections address.
+
+### 9.3 Scheduling and priority
+| Mechanism | Use |
+|---|---|
+| MMCSS (`AvSetMmThreadCharacteristicsW` "Capture"/"Playback") | Capture and render threads get timely CPU scheduling under load. |
+| Power throttling opt-out (`SetProcessInformation(ProcessPowerThrottling)`, disable EcoQoS for the engine) | Stops Windows 11 from putting a background-window process on efficiency cores or timer throttling. |
+| `IDXGIDevice::SetGPUThreadPriority` | Modest GPU priority raise (values > 0 may need privileges; measured in P8). |
+| High-resolution waitable timer | 60 Hz pacing without `timeBeginPeriod` side effects. |
+| Process priority | `ABOVE_NORMAL` at most. Never `HIGH`/`REALTIME` (it would hurt the game). |
+
+### 9.4 Governor (adaptive quality)
+Inputs: measured GPU time per stage (D3D11 timestamp queries, read asynchronously with ≥ 2 frames of latency, no stalls), output deadline misses, VRAM budget (`IDXGIAdapter3::QueryVideoMemoryInfo` and budget-change notifications), and CPU time per thread.
+
+Actions, in degradation order (each reversible with hysteresis):
+1. Lower the tracking rate (30 → 20 → 15 Hz). Interpolation keeps motion smooth.
+2. Lower the inference input resolution and the segmentation resolution.
+3. Lower effect quality tiers (`IEffect` exposes `QualityTier`).
+4. Switch the camera mode from Quality (2160p30) to Motion (1080p60) if Adaptive mode is enabled (FR-07).
+5. Reduce the output frame rate to 30 only as the last resort. **This needs product approval because it changes the FR-08 target under load.**
+
+The governor **never** changes the output source to Clean on its own. Only the fault policy (§7.4) can do that, and it reports the change.
+
+### 9.5 Test matrix (P8 and the release gate)
+| Game API | Exclusive FS | Borderless FS | Notes |
+|---|---|---|---|
+| D3D11 title | ✓ | ✓ | |
+| D3D12 title | — (FS is flip-model) | ✓ | |
+| Vulkan title | ✓ | ✓ | |
+| Anti-cheat title (EAC/BattlEye) | ✓ | ✓ | Verify nothing is flagged, and that the hotkey works when the game runs elevated |
+
+Measured: output fps and jitter, game fps delta with Danji Cam on/off, hotkey latency.
+
+## 10. Error handling and recovery
+
+- Error type: `danji::Error { ErrorCode code; std::string message; std::source_location where; }` returned through `Result<T> = std::expected<T, Error>` at subsystem boundaries. Exceptions do not cross subsystem boundaries. COM `HRESULT`s are converted at the edge.
+- **Camera lost:** output repeats the last frame for ≤ 1 s, then shows a "camera unavailable" frame. Capture retries on device arrival (`RegisterDeviceNotification` / CM notifications).
+- **GPU device removed:** the pipeline stops the render loop, recreates the device and pooled resources, and re-registers interop. The virtual camera source keeps emitting its last frame or offline frame meanwhile, so consumers stay connected.
+- **App exit or crash:** the vcam source detects the missing heartbeat and emits the offline frame.
+- **Tracking failure:** degraded results, effects fade, output continues.
+
+## 11. Configuration and persistence
+- `%APPDATA%\DanjiCam\settings.json` (app), `presets/*.danjipreset` (layer stack, mappings, asset references), `assets/` (imported copies).
+- Schema-versioned JSON with migration functions. Invalid files are rejected with an error that names the field. They are never partially applied.
+
+## 12. Testing strategy (ADR-0013)
+| Level | Tooling | Runs in CI |
+|---|---|---|
+| Unit (core, gesture, router, state machines, serialization) | GoogleTest | Yes |
+| GPU (shaders, conversion, compositor golden images) | GoogleTest + D3D11 **WARP** adapter, tolerance-based image compare | Yes |
+| Tracking accuracy | Recorded clips + reference annotations | Self-hosted GPU runner or manual |
+| Integration (synthetic camera → pipeline → capture sink) | GoogleTest | Yes |
+| Virtual camera and Discord | Manual or self-hosted script; Frame Server is not available on hosted CI runners | No (release gate) |
+| Gaming matrix | Manual checklist §9.5 | No (release gate) |
+
+## 13. Security and privacy
+- No network access by default (FR-16). CI checks that no networking libraries are linked into engine targets.
+- The vcam DLL runs as LocalService inside the Frame Server. It must be minimal, must validate every field read from shared memory (bounds, version, sizes), and must never trust the producer. A malicious or buggy producer must not be able to crash the Frame Server.
+- Imported assets are decoded with WIC under size limits. User HLSL is not accepted in v1 (Q-07).
+
+## 14. Ownership and collaboration
+
+| Area | Owner | Interface boundary |
+|---|---|---|
+| Core, GPU, Capture, Tracking, Gesture, Compositor, Output, VCam, App | Claude (lead engineer) | `include/danji/*` |
+| VFX effects, asset library, Studio UI, effect editor | Antigravity | `include/danji/vfx/effect.h`, `app::EngineController` |
+
+Changes to `include/danji/**` require an ADR or API doc update and review by both owners. Work happens on isolated branches and merges through reviewed pull requests.
