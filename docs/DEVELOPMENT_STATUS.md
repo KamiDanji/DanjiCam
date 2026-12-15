@@ -10,7 +10,7 @@ _Last updated: 2026-12-15_
 | PRD (`docs/PRD.md`) | v0.1. All open questions resolved 2026-12-15 (proposed defaults approved; Q-12 = GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | v0.2: compose thread split from output after PR #1 review |
 | Technology evaluation | Draft v0.1 |
-| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). **P2 passed** (about 1.5 ms p50 and 4 ms p99 of GPU time per frame with RGBA16F, 0 allocations; `docs/prototypes/P2.md`). **P5 measured** (Windows ML: TensorRT-RTX, DirectML fallback; `docs/prototypes/P5.md`); P5b (D3D11 interop) open. P6–P8 not started |
+| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). **P2 passed** (about 1.5 ms p50 and 4 ms p99 of GPU time per frame with RGBA16F, 0 allocations; `docs/prototypes/P2.md`). **P5 measured** (Windows ML: TensorRT-RTX, DirectML fallback; `docs/prototypes/P5.md`); **P5b passed** (D3D11 → TensorRT-RTX/DirectML on the GPU, bit-identical outputs). P6–P8 not started |
 | Dependency and licensing assessment | Draft v0.1 |
 | ADRs 0001–0014 | 0001–0006 and 0008–0014 Accepted. 0007 Proposed, gated on P6 |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
@@ -44,7 +44,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). Next: P5b (D3D11 interop). P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing.
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). P5b passed. P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing. Next: P8 prep (gaming coexistence) or #22 (preview format contract).
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.
