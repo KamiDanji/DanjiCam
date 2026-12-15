@@ -66,6 +66,12 @@ void registerBuiltinEffects(EffectRegistry& registry) {
                                   [] { return std::make_unique<SoftBloomEffect>(); });
     (void)registry.registerEffect(CustomSpriteEffect::descriptor(),
                                   [] { return std::make_unique<CustomSpriteEffect>(); });
+    (void)registry.registerEffect(AnimeBlushEffect::descriptor(),
+                                  [] { return std::make_unique<AnimeBlushEffect>(); });
+    (void)registry.registerEffect(AnimeRainEffect::descriptor(),
+                                  [] { return std::make_unique<AnimeRainEffect>(); });
+    (void)registry.registerEffect(ChromaticGlitchEffect::descriptor(),
+                                  [] { return std::make_unique<ChromaticGlitchEffect>(); });
 }
 
 }  // namespace danji::vfx

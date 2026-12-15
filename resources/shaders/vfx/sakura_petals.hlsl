@@ -70,8 +70,10 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     if (p.lifetime <= 0.0) {
         uint seed = idx * 2053u + frameIndex * 8191u + 29u;
         bool spawn = false;
+        bool isBurst = false;
         if (burstCount > 0u && idx < burstCount) {
             spawn = true;
+            isBurst = true;
         } else if (emissionRate > 0.0 && maxParticles > 0u) {
             float prob = saturate((emissionRate * deltaTime) / float(maxParticles));
             if (rand01(seed) < prob) spawn = true;
@@ -83,7 +85,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
             float r3 = rand01(seed + 4u);
             float r4 = rand01(seed + 5u);
             p.pos.x       = r0 * 1.1 - 0.05;
-            p.pos.y       = -0.06 - r1 * 0.12;
+            p.pos.y       = isBurst ? (0.05 + r1 * 0.65) : (-0.06 - r1 * 0.12);
             p.vel.x       = (r2 - 0.5) * 0.08;
             p.vel.y       = 0.14 + r3 * 0.12;
             p.age         = 0.0;

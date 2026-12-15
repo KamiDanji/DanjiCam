@@ -17,7 +17,7 @@ Owner: Antigravity. Contracts: `include/danji/vfx/effect.h`, `registry.h`, `asse
    - Control/UI thread calls `importImage()`, `remove()`, `reloadAll()`, and `releaseGpuResources()` (caller initializes COM).
    - Compose thread captures an immutable `AssetSnapshot` via `captureSnapshot()` once per frame and passes it as `ctx.assets`. `resolveTexture()` is lock-free, allocation-free, and returns a borrowed SRV (or `nullptr` if missing/unloaded).
 
-4. **Built-in Anime GPU Effect Collection (7 Effects)**
+4. **Built-in Anime GPU Effect Collection (10 Effects)**
 
 | Effect `typeId` | Shader (`resources/shaders/vfx/`) | Pipeline | `QualityTier` Scaling |
 |---|---|---|---|
@@ -28,3 +28,6 @@ Owner: Antigravity. Contracts: `include/danji/vfx/effect.h`, `registry.h`, `asse
 | `danji.speedlines` | `speedlines.hlsl` | Fullscreen triangle radial manga lines (`AnchorKind::Face`) | Resolution-scaled |
 | `danji.soft_bloom` | `soft_bloom.hlsl` | Fullscreen triangle 9-tap bright-pass HDR bloom (`sceneBelow` `t0`) | Resolution-scaled |
 | `danji.custom_sprite` | `custom_sprite.hlsl` | Fullscreen triangle user-imported sprite (`IAssetResolver` `t0`) | Resolution-scaled |
+| `danji.anime_blush` | `anime_blush.hlsl` | Fullscreen triangle face-anchored kawaii cheek blush + hatch lines | Resolution-scaled |
+| `danji.anime_rain` | `anime_rain.hlsl` | Fullscreen triangle 3-layer parallax diagonal rain streaks | Resolution-scaled |
+| `danji.chromatic_glitch` | `chromatic_glitch.hlsl` | Fullscreen triangle RGB channel split + horizontal glitch slices (`sceneBelow` `t0`) | Resolution-scaled |

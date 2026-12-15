@@ -1,6 +1,12 @@
 // Danji Cam — Fullscreen-pass anime GPU effects implementation (Direct3D 11 + HLSL SM 5.0).
 #include "fullscreen_anime_effects.h"
 
+#include "anime_blush_ps.h"
+#include "anime_blush_vs.h"
+#include "anime_rain_ps.h"
+#include "anime_rain_vs.h"
+#include "chromatic_glitch_ps.h"
+#include "chromatic_glitch_vs.h"
 #include "custom_sprite_ps.h"
 #include "custom_sprite_vs.h"
 #include "neon_aura_ps.h"
@@ -62,6 +68,39 @@ struct alignas(16) SpriteParamsCb {
     float         pad0[3];
 };
 static_assert(sizeof(SpriteParamsCb) % 16 == 0);
+
+struct alignas(16) BlushParamsCb {
+    float         blushColor[4];
+    float         anchorPos[2];
+    float         targetSize[2];
+    float         intensity;
+    float         cheekSpread;
+    std::uint32_t showLines;
+    float         pad0;
+};
+static_assert(sizeof(BlushParamsCb) % 16 == 0);
+
+struct alignas(16) RainParamsCb {
+    float rainColor[4];
+    float targetSize[2];
+    float elapsedTime;
+    float density;
+    float windAngle;
+    float fallSpeed;
+    float pad0[2];
+};
+static_assert(sizeof(RainParamsCb) % 16 == 0);
+
+struct alignas(16) GlitchParamsCb {
+    float         targetSize[2];
+    float         elapsedTime;
+    float         intensity;
+    float         rgbSplit;
+    float         glitchSpeed;
+    std::uint32_t hasSource;
+    float         burstBoost;
+};
+static_assert(sizeof(GlitchParamsCb) % 16 == 0);
 
 float stepElapsed(float& elapsed, Duration deltaTime) noexcept {
     const float rawDt = std::chrono::duration<float>(deltaTime).count();
@@ -420,5 +459,194 @@ void CustomSpriteEffect::render(const EffectRenderContext& ctx) {
 }
 
 void CustomSpriteEffect::release() noexcept { pass_.release(); }
+
+// ---- AnimeBlushEffect ------------------------------------------------------
+
+EffectDescriptor AnimeBlushEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Cheek Blush",
+        .category        = "Anime",
+        .description     = "Face-anchored rosy anime cheek blush with optional diagonal hatch lines.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = AnimeBlushEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> AnimeBlushEffect::parameters() const {
+    return {
+        ParamSpec{.id = "intensity", .displayName = "Blush Intensity", .group = "Appearance",
+                  .defaultValue = 0.85f, .min = 0.f, .max = 1.5f, .step = 0.05f},
+        ParamSpec{.id = "cheek_spread", .displayName = "Cheek Spread", .group = "Transform",
+                  .defaultValue = 0.14f, .min = 0.05f, .max = 0.35f, .step = 0.01f},
+        ParamSpec{.id = "show_lines", .displayName = "Anime Hatch Lines", .group = "Appearance",
+                  .defaultValue = true},
+        ParamSpec{.id = "blush_color", .displayName = "Blush Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{1.0f, 0.36f, 0.56f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> AnimeBlushEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kAnimeBlushVs, kAnimeBlushPs, sizeof(BlushParamsCb));
+}
+
+Result<void> AnimeBlushEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void AnimeBlushEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void AnimeBlushEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "blush_color", {1.f, 0.36f, 0.56f, 1.f});
+    const auto anchor = detail::resolveAnchorPosition(ctx.anchor, ctx.tracking, {0.5f, 0.40f});
+
+    BlushParamsCb cb{};
+    cb.blushColor[0] = detail::srgbToLinear(col[0]);
+    cb.blushColor[1] = detail::srgbToLinear(col[1]);
+    cb.blushColor[2] = detail::srgbToLinear(col[2]);
+    cb.blushColor[3] = 1.f;
+    cb.anchorPos[0]  = anchor[0];
+    cb.anchorPos[1]  = anchor[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 0.85f);
+    cb.cheekSpread   = detail::getFloatParam(ctx.params, "cheek_spread", 0.14f);
+    cb.showLines     = detail::getBoolParam(ctx.params, "show_lines", true) ? 1U : 0U;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void AnimeBlushEffect::release() noexcept { pass_.release(); }
+
+// ---- AnimeRainEffect -------------------------------------------------------
+
+EffectDescriptor AnimeRainEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Cinematic Anime Rain",
+        .category        = "Particles",
+        .description     = "Multi-layer parallax diagonal rain streaks with moonlight shimmer.",
+        .defaultBlend    = BlendMode::Screen,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Screen, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = AnimeRainEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> AnimeRainEffect::parameters() const {
+    return {
+        ParamSpec{.id = "density", .displayName = "Rain Density", .group = "Emission",
+                  .defaultValue = 0.65f, .min = 0.1f, .max = 1.f, .step = 0.05f},
+        ParamSpec{.id = "wind_angle", .displayName = "Wind Slant", .group = "Motion",
+                  .defaultValue = 0.22f, .min = -0.6f, .max = 0.6f, .step = 0.02f},
+        ParamSpec{.id = "fall_speed", .displayName = "Fall Speed", .group = "Motion",
+                  .defaultValue = 1.0f, .min = 0.3f, .max = 2.5f, .step = 0.1f},
+        ParamSpec{.id = "rain_color", .displayName = "Rain Tint", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.72f, 0.88f, 1.0f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> AnimeRainEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kAnimeRainVs, kAnimeRainPs, sizeof(RainParamsCb));
+}
+
+Result<void> AnimeRainEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void AnimeRainEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void AnimeRainEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col = detail::getColorParam(ctx.params, "rain_color", {0.72f, 0.88f, 1.f, 1.f});
+
+    RainParamsCb cb{};
+    cb.rainColor[0]  = detail::srgbToLinear(col[0]);
+    cb.rainColor[1]  = detail::srgbToLinear(col[1]);
+    cb.rainColor[2]  = detail::srgbToLinear(col[2]);
+    cb.rainColor[3]  = 1.f;
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.density       = detail::getFloatParam(ctx.params, "density", 0.65f);
+    cb.windAngle     = detail::getFloatParam(ctx.params, "wind_angle", 0.22f);
+    cb.fallSpeed     = detail::getFloatParam(ctx.params, "fall_speed", 1.0f);
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void AnimeRainEffect::release() noexcept { pass_.release(); }
+
+// ---- ChromaticGlitchEffect -------------------------------------------------
+
+EffectDescriptor ChromaticGlitchEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Chromatic Glitch",
+        .category        = "Anime",
+        .description     = "Cyberpunk RGB channel split and animated horizontal glitch slices.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Screen, .index = 0},
+        .supportsTrigger = true,
+        .parameters      = ChromaticGlitchEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> ChromaticGlitchEffect::parameters() const {
+    return {
+        ParamSpec{.id = "intensity", .displayName = "Glitch Intensity", .group = "Appearance",
+                  .defaultValue = 0.55f, .min = 0.f, .max = 1.f, .step = 0.05f},
+        ParamSpec{.id = "rgb_split", .displayName = "RGB Split", .group = "Appearance",
+                  .defaultValue = 0.75f, .min = 0.f, .max = 2.f, .step = 0.05f},
+        ParamSpec{.id = "glitch_speed", .displayName = "Glitch Speed", .group = "Motion",
+                  .defaultValue = 1.0f, .min = 0.2f, .max = 3.f, .step = 0.1f},
+    };
+}
+
+Result<void> ChromaticGlitchEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kChromaticGlitchVs, kChromaticGlitchPs,
+                         sizeof(GlitchParamsCb));
+}
+
+Result<void> ChromaticGlitchEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void ChromaticGlitchEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void ChromaticGlitchEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    ID3D11ShaderResourceView* src = (ctx.sceneBelow != nullptr) ? ctx.sceneBelow : ctx.cameraSrv;
+
+    float burstBoost = 0.f;
+    if (ctx.timeSinceTrigger.has_value()) {
+        const float sec = std::chrono::duration<float>(*ctx.timeSinceTrigger).count();
+        if (sec >= 0.f && sec < 0.35f) {
+            burstBoost = (1.f - sec / 0.35f) * 0.65f;
+        }
+    }
+
+    GlitchParamsCb cb{};
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 0.55f);
+    cb.rgbSplit      = detail::getFloatParam(ctx.params, "rgb_split", 0.75f);
+    cb.glitchSpeed   = detail::getFloatParam(ctx.params, "glitch_speed", 1.0f);
+    cb.hasSource     = (src != nullptr) ? 1U : 0U;
+    cb.burstBoost    = burstBoost;
+    pass_.draw(ctx, &cb, sizeof(cb), src);
+}
+
+void ChromaticGlitchEffect::release() noexcept { pass_.release(); }
 
 }  // namespace danji::vfx
