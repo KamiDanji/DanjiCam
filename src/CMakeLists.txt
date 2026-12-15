@@ -10,7 +10,11 @@ danji_add_subsystem(output     DEPS gpu)        # router is header-only (ADR-001
 danji_add_subsystem(capture    DEPS gpu)        # M1
 danji_add_subsystem(tracking   DEPS gpu)        # M2
 danji_add_subsystem(gesture    DEPS tracking)   # M2
-danji_add_subsystem(vfx        DEPS tracking)   # M3 (Antigravity)
+add_subdirectory(vfx)                           # Antigravity: GPU VFX & particle system
 danji_add_subsystem(compositor DEPS vfx)        # M3
 danji_add_subsystem(vcam       DEPS core)       # M4; never -> gpu/app/ui
 danji_add_subsystem(app        DEPS capture tracking gesture vfx compositor output)
+
+if(DANJI_BUILD_APP)
+    add_subdirectory(ui)                        # Antigravity: Qt 6 Quick Studio UI (ADR-0008)
+endif()

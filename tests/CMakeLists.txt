@@ -32,6 +32,16 @@ danji_add_test(danji_gpu_tests gpu
         gpu/texture_pool_test.cpp
     LINK danji::gpu)
 
+danji_add_test(danji_vfx_unit_tests unit
+    SOURCES
+        unit/vfx/effect_registry_test.cpp
+    LINK danji::vfx)
+
+danji_add_test(danji_vfx_gpu_tests gpu
+    SOURCES
+        gpu/vfx/heart_particle_effect_test.cpp
+    LINK danji::vfx)
+
 # --- Header self-containment (M0.8): every public header compiles on its own. ---
 file(GLOB_RECURSE danji_public_headers CONFIGURE_DEPENDS
     RELATIVE "${PROJECT_SOURCE_DIR}/include"
