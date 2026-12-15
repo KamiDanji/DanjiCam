@@ -9,5 +9,18 @@
     "nlohmann-json",
     "spdlog",
     "wil"
-  ]
+  ],
+  "features": {
+    "prototypes": {
+      "description": "Dependencies of throwaway feasibility prototypes (tools/prototypes)",
+      "dependencies": [
+        {
+          "name": "libjpeg-turbo",
+          "features": [
+            "turbojpeg"
+          ]
+        }
+      ]
+    }
+  }
 }
