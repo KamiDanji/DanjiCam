@@ -65,6 +65,25 @@ danji_add_test(danji_app_gpu_tests gpu
     SOURCES gpu/app/engine_test.cpp
     LINK danji::app)
 
+danji_add_test(danji_tracking_tests unit
+    SOURCES unit/tracking/preprocess_math_test.cpp
+    LINK danji::tracking)
+target_include_directories(danji_tracking_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
+
+# WARP preprocessing and every model on the CPU provider.
+danji_add_test(danji_tracking_gpu_tests gpu
+    SOURCES gpu/tracking/tracking_gpu_test.cpp
+    LINK danji::tracking)
+target_include_directories(danji_tracking_gpu_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
+danji_deploy_tracking_runtime(danji_tracking_gpu_tests)
+
+# TensorRT-RTX and DirectML on the real GPU; each provider skips itself when unavailable.
+danji_add_test(danji_tracking_hardware_tests hardware
+    SOURCES hardware/tracking/inference_gpu_test.cpp
+    LINK danji::tracking)
+target_include_directories(danji_tracking_hardware_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
+danji_deploy_tracking_runtime(danji_tracking_hardware_tests)
+
 danji_add_test(danji_vfx_unit_tests unit
     SOURCES
         unit/vfx/effect_registry_test.cpp

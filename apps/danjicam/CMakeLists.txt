@@ -31,3 +31,6 @@ if(TARGET Qt6::windeployqt)
         COMMENT "Deploying Qt runtime for danjicam"
         VERBATIM)
 endif()
+
+# Windows ML runtime and model set A next to the exe (M2, src/tracking).
+danji_deploy_tracking_runtime(danjicam)
