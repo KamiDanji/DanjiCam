@@ -159,9 +159,23 @@ Item {
                 clip: true
                 border.color: Theme.borderStrong
 
-                SyntheticPreview {
+                // Engine output through the shared preview textures (M1.3). It
+                // keeps polling underneath; the synthetic painter exists only
+                // while no engine frame is available (e.g. --synthetic, whose
+                // controller publishes no preview), so its CPU work and its
+                // telemetry stop once the engine's frames arrive.
+                D3D11SharedPreview {
+                    id: livePreview
                     anchors.fill: parent
                     viewModel: root.viewModel
+                }
+
+                Loader {
+                    anchors.fill: parent
+                    active: !livePreview.active
+                    sourceComponent: SyntheticPreview {
+                        viewModel: root.viewModel
+                    }
                 }
 
                 // User Emergency Clean-Camera banner (distinct from OutputFault per §7.4)
