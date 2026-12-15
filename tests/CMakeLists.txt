@@ -48,6 +48,7 @@ if(DANJI_BUILD_APP)
     danji_add_test(danji_ui_tests unit
         SOURCES
             unit/ui/studio_view_model_test.cpp
+            unit/ui/shared_texture_consumer_test.cpp
         LINK danji::ui)
     add_custom_command(TARGET danji_ui_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

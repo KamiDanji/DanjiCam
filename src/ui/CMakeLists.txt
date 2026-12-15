@@ -5,6 +5,10 @@ qt_policy(SET QTP0004 NEW)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_library(danji_ui STATIC
+    d3d11_shared_preview_item.h
+    d3d11_shared_preview_item.cpp
+    shared_texture_consumer.h
+    shared_texture_consumer.cpp
     studio_view_model.h
     studio_view_model.cpp
     synthetic_engine_controller.h
@@ -46,6 +50,7 @@ target_link_libraries(danji_ui
         danji::vfx
         danji::core
     PRIVATE
+        Qt6::GuiPrivate
         danji_warnings)
 
 add_library(danji::ui ALIAS danji_ui)

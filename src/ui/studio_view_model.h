@@ -134,7 +134,8 @@ public:
     [[nodiscard]] QVariantList availableGestures() const;
     [[nodiscard]] QVariantList gestureMappings() const;
 
-    // C++ access for SyntheticPreviewItem.
+    // C++ access for preview items.
+    [[nodiscard]] app::EngineController& engineController() const noexcept { return controller_; }
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
     void                                 updateTelemetry(double fps, double frameMs);
 
