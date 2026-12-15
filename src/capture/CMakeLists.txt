@@ -6,6 +6,7 @@ danji_add_subsystem(capture
         synthetic_camera_source.cpp
     DEPS
         core
+        gpu
     LINK
         mfplat
         mf

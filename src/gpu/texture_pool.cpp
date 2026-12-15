@@ -32,10 +32,17 @@ namespace {
 
 // Pool state, shared by the pool and every frame it hands out (frames may
 // outlive the pool object).
+// A pooled texture and its views, recycled together.
+struct Pooled {
+    ComPtr<ID3D11Texture2D>          texture;
+    ComPtr<ID3D11ShaderResourceView> srv, srvUV;
+    ComPtr<ID3D11RenderTargetView>   rtv, rtvUV;
+};
+
 struct PoolState {
     struct Bucket {
-        TextureDesc                          desc;
-        std::vector<ComPtr<ID3D11Texture2D>> idle;
+        TextureDesc         desc;
+        std::vector<Pooled> idle;
         std::size_t                          total = 0;  // idle + in use
     };
 
@@ -55,9 +62,9 @@ struct PoolState {
         return *it;
     }
 
-    void giveBack(const TextureDesc& desc, ComPtr<ID3D11Texture2D> texture) {
+    void giveBack(const TextureDesc& desc, Pooled pooled) {
         std::lock_guard lock(mutex);
-        bucketFor(desc).idle.push_back(std::move(texture));
+        bucketFor(desc).idle.push_back(std::move(pooled));
     }
 
     // Recycled storage for frame handles (shared_ptr control block plus
@@ -136,9 +143,48 @@ struct FrameHandle {
     FrameHandle(const FrameHandle&) = delete;
     FrameHandle& operator=(const FrameHandle&) = delete;
     ~FrameHandle() {
-        if (frame.texture) state->giveBack(desc, std::move(frame.texture));
+        if (frame.texture) {
+            state->giveBack(desc, Pooled{std::move(frame.texture), std::move(frame.srv), std::move(frame.srvUV),
+                                         std::move(frame.rtv), std::move(frame.rtvUV)});
+        }
     }
 };
+
+// Creates the views a texture's bind flags allow; planar formats get one view per plane.
+Result<void> createViews(ID3D11Device5& device, const TextureDesc& desc, Pooled& p) {
+    const bool planar = desc.format == PixelFormat::NV12;
+    const DXGI_FORMAT plane0 = planar ? DXGI_FORMAT_R8_UNORM : toDxgiFormat(desc.format);
+    if ((desc.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sv.Texture2D.MipLevels = 1;
+        sv.Format = plane0;
+        if (const HRESULT hr = device.CreateShaderResourceView(p.texture.Get(), &sv, &p.srv); FAILED(hr)) {
+            return makeHResultError(hr, "TexturePool CreateShaderResourceView");
+        }
+        if (planar) {
+            sv.Format = DXGI_FORMAT_R8G8_UNORM;
+            if (const HRESULT hr = device.CreateShaderResourceView(p.texture.Get(), &sv, &p.srvUV); FAILED(hr)) {
+                return makeHResultError(hr, "TexturePool CreateShaderResourceView (chroma)");
+            }
+        }
+    }
+    if ((desc.bindFlags & D3D11_BIND_RENDER_TARGET) != 0) {
+        D3D11_RENDER_TARGET_VIEW_DESC rv{};
+        rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rv.Format = plane0;
+        if (const HRESULT hr = device.CreateRenderTargetView(p.texture.Get(), &rv, &p.rtv); FAILED(hr)) {
+            return makeHResultError(hr, "TexturePool CreateRenderTargetView");
+        }
+        if (planar) {
+            rv.Format = DXGI_FORMAT_R8G8_UNORM;
+            if (const HRESULT hr = device.CreateRenderTargetView(p.texture.Get(), &rv, &p.rtvUV); FAILED(hr)) {
+                return makeHResultError(hr, "TexturePool CreateRenderTargetView (chroma)");
+            }
+        }
+    }
+    return {};
+}
 
 }  // namespace
 
@@ -154,12 +200,12 @@ TexturePool::~TexturePool() = default;
 
 Result<std::shared_ptr<GpuFrame>> TexturePool::acquire(const TextureDesc& desc, FrameId id,
                                                        Timestamp captureTime) {
-    ComPtr<ID3D11Texture2D> texture;
+    Pooled pooled;
     {
         std::lock_guard lock(state_->mutex);
         State::Bucket& bucket = state_->bucketFor(desc);
         if (!bucket.idle.empty()) {
-            texture = std::move(bucket.idle.back());
+            pooled = std::move(bucket.idle.back());
             bucket.idle.pop_back();
         } else if (bucket.total >= state_->maxPerDesc) {
             return makeError(ErrorCode::ResourceExhausted,
@@ -179,10 +225,11 @@ Result<std::shared_ptr<GpuFrame>> TexturePool::acquire(const TextureDesc& desc, 
                 .CPUAccessFlags = 0,
                 .MiscFlags = desc.miscFlags,
             };
-            if (const HRESULT hr = state_->device->CreateTexture2D(&d3dDesc, nullptr, &texture);
+            if (const HRESULT hr = state_->device->CreateTexture2D(&d3dDesc, nullptr, &pooled.texture);
                 FAILED(hr)) {
                 return makeHResultError(hr, "TexturePool CreateTexture2D");
             }
+            if (auto views = createViews(*state_->device.Get(), desc, pooled); !views) return std::unexpected(views.error());
             ++bucket.total;
             state_->created.fetch_add(1, std::memory_order_relaxed);
         }
@@ -192,7 +239,8 @@ Result<std::shared_ptr<GpuFrame>> TexturePool::acquire(const TextureDesc& desc, 
     auto handle = std::allocate_shared<FrameHandle>(
         BlockAllocator<FrameHandle>(state),
         GpuFrame{.id = id, .captureTime = captureTime, .size = desc.size, .format = desc.format,
-                 .texture = std::move(texture)},
+                 .texture = std::move(pooled.texture), .srv = std::move(pooled.srv),
+                 .srvUV = std::move(pooled.srvUV), .rtv = std::move(pooled.rtv), .rtvUV = std::move(pooled.rtvUV)},
         state, desc);
     GpuFrame* frame = &handle->frame;
     return std::shared_ptr<GpuFrame>(std::move(handle), frame);  // aliasing: no allocation
@@ -209,7 +257,7 @@ std::size_t TexturePool::idleCount(const TextureDesc& desc) const {
 }
 
 void TexturePool::trim() {
-    std::vector<ComPtr<ID3D11Texture2D>> released;
+    std::vector<Pooled> released;
     {
         std::lock_guard lock(state_->mutex);
         for (PoolState::Bucket& bucket : state_->buckets) {

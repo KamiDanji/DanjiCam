@@ -36,7 +36,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | # | Milestone | Status |
 |---|---|---|
 | M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
-| M1 | Camera capture and preview | In progress: M1.1 capture module (PR), M1.2 output Clean path and preview, M1.3 real EngineController |
+| M1 | Camera capture and preview | In progress: M1.1 capture (PR #25), M1.2 output thread, Clean path and preview sink (PR), M1.3 real EngineController |
 | M2 | Tracking integration | Not started (needs P5, P6) |
 | M3 | VFX integration | Not started (Antigravity) |
 | M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 accepted) |
@@ -44,7 +44,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). P5b passed. P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing. #22 contract half in PR #24. M1.1 (capture) implemented: hardware tests skip with a "camera busy" message while another app holds the Brio in a different mode.
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). P5b passed. P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing. #22 contract half in PR #24. M1.1 (capture, PR #25) and M1.2 (output engine, ColorConverter, PreviewSink) implemented. Hardware tests skip with a "camera busy" message while another app holds the Brio in a different mode.
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.

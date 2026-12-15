@@ -1,0 +1,9 @@
+danji_add_subsystem(output
+    SOURCES
+        output_engine.cpp
+        preview_sink.cpp
+    DEPS
+        core
+        gpu
+    LINK
+        avrt)

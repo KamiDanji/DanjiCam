@@ -6,7 +6,7 @@ add_subdirectory(core)
 add_subdirectory(gpu)
 
 # Contract-only subsystems until their milestones land.
-danji_add_subsystem(output     DEPS gpu)        # router is header-only (ADR-0010); never -> compositor (§7.2)
+add_subdirectory(output)                        # M1: output thread, Clean path, preview; never -> compositor (§7.2)
 add_subdirectory(capture)                       # M1: Media Foundation (ADR-0004)
 danji_add_subsystem(tracking   DEPS gpu)        # M2
 danji_add_subsystem(gesture    DEPS tracking)   # M2

@@ -48,7 +48,9 @@ private:
 static_assert(std::atomic<OutputSource>::is_always_lock_free);
 
 // A destination for finished output frames (virtual camera, preview, test capture).
-// push() is called on the output thread and MUST NOT block beyond a bounded copy/signal.
+// push() is called on the output thread with the routed frame in the working
+// format (RGBA16F linear) at the output size; the sink converts to its own format.
+// It MUST NOT block beyond a bounded copy/signal, and must not keep the frame.
 class IVideoSink {
 public:
     virtual ~IVideoSink() = default;

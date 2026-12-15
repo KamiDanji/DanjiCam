@@ -125,6 +125,8 @@ struct StreamState {
     std::atomic<CameraStatus> status{CameraStatus::Stopped};
     std::atomic<std::uint64_t> nextId{1};
     Size2D                  size{};
+    gpu::YuvMatrix          matrix = gpu::YuvMatrix::BT709;
+    bool                    fullRange = false;
     std::uint32_t           defaultPitch = 0;
     detail::FrameRateMeter  meter;
     ComPtr<IMFSourceReader> reader;  // set while streaming; read by the callback to re-arm
@@ -233,6 +235,8 @@ private:
         frame->pitch = static_cast<std::uint32_t>(pitch);
         frame->y = reinterpret_cast<const std::byte*>(data);
         frame->uv = frame->y + static_cast<std::size_t>(pitch) * rows;
+        frame->matrix = s.matrix;
+        frame->fullRange = s.fullRange;
         s.meter.record(arrival);
         s.setStatus(CameraStatus::Running, nullptr);
         if (s.onFrame) s.onFrame(std::move(frame));
@@ -324,6 +328,22 @@ public:
         if (const HRESULT hr = reader->SetCurrentMediaType(kStream, nullptr, out.Get()); FAILED(hr)) {
             return openError(hr, "set NV12 output");
         }
+        // Colour encoding of the NV12 we receive. MF's convention when a type does
+        // not say: BT.601 below 720 lines, BT.709 from 720, limited range.
+        gpu::YuvMatrix matrix = chosen.size.height >= 720 ? gpu::YuvMatrix::BT709 : gpu::YuvMatrix::BT601;
+        bool fullRange = false;
+        const char* colourSource = "default";
+        if (ComPtr<IMFMediaType> actual; SUCCEEDED(reader->GetCurrentMediaType(kStream, &actual))) {
+            UINT32 value = 0;
+            if (SUCCEEDED(actual->GetUINT32(MF_MT_YUV_MATRIX, &value))) {
+                if (value == MFVideoTransferMatrix_BT601) matrix = gpu::YuvMatrix::BT601;
+                if (value == MFVideoTransferMatrix_BT709) matrix = gpu::YuvMatrix::BT709;
+                colourSource = "media type";
+            }
+            if (SUCCEEDED(actual->GetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, &value))) {
+                fullRange = value == MFNominalRange_0_255;
+            }
+        }
 
         {
             std::lock_guard lock(state_->mutex);
@@ -332,6 +352,8 @@ public:
             state_->onFrame = std::move(onFrame);
             state_->onStatus = std::move(onStatus);
             state_->size = chosen.size;
+            state_->matrix = matrix;
+            state_->fullRange = fullRange;
             state_->defaultPitch = chosen.size.width;
             state_->reader = reader;
             state_->loggedClock = false;
@@ -344,9 +366,10 @@ public:
             stop();
             return openError(hr, "start streaming");
         }
-        log::info("capture: started {} at {}x{} @ {:.2f} fps ({})", narrow(device_.friendlyName), chosen.size.width,
-                  chosen.size.height, chosen.rate.fps(),
-                  chosen.encoding == CameraEncoding::NV12 ? "NV12" : chosen.encoding == CameraEncoding::YUY2 ? "YUY2" : "MJPEG");
+        log::info("capture: started {} at {}x{} @ {:.2f} fps ({}; {} {} range, {})", narrow(device_.friendlyName),
+                  chosen.size.width, chosen.size.height, chosen.rate.fps(),
+                  chosen.encoding == CameraEncoding::NV12 ? "NV12" : chosen.encoding == CameraEncoding::YUY2 ? "YUY2" : "MJPEG",
+                  matrix == gpu::YuvMatrix::BT709 ? "BT.709" : "BT.601", fullRange ? "full" : "limited", colourSource);
         return {};
     }
 
