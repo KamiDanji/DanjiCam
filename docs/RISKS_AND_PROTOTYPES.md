@@ -28,7 +28,7 @@ Prototypes are throwaway spikes under `tools/prototypes/<Pn>-<name>/`. Each one 
 | R-14 | Frame Server or virtual camera behavior changes across Windows updates | Medium | Medium | FR-14 | Smoke test on Windows Insider or each feature update. Keep the source minimal. | — |
 | R-15 | Brio controls (FoV, HDR) need undocumented Logitech extension units | Medium | Low | FR-06 | Standard UVC controls first. Defer extension units. | P1 |
 | R-16 | No GPU and no Frame Server on hosted CI | Certain | Low | — | WARP for GPU tests. Self-hosted runner for vcam and tracking tests. | — |
-| R-17 | The single-owner D3D11 immediate context becomes a throughput bottleneck | Low | Medium | FR-05 | Deferred contexts or a D3D12 migration path. Measure in P2. | P2 |
+| R-17 | The single-owner D3D11 immediate context becomes a throughput bottleneck | **Retired (P2)** | — | FR-05 | Recording a frame takes 0.4–0.6 ms of CPU. Finishing and executing a deferred command list takes 0.03 ms. | P2 |
 
 ## 2. Unknowns (questions that only measurement answers)
 

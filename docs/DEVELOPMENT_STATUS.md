@@ -10,7 +10,7 @@ _Last updated: 2026-12-15_
 | PRD (`docs/PRD.md`) | v0.1. All open questions resolved 2026-12-15 (proposed defaults approved; Q-12 = GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | v0.2: compose thread split from output after PR #1 review |
 | Technology evaluation | Draft v0.1 |
-| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). P2, P5–P8 not started |
+| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). **P2 passed** (about 1.5 ms p50 and 4 ms p99 of GPU time per frame with RGBA16F, 0 allocations; `docs/prototypes/P2.md`). P5–P8 not started |
 | Dependency and licensing assessment | Draft v0.1 |
 | ADRs 0001–0014 | 0001–0005 and 0008–0014 Accepted. 0006, 0007 Proposed, gated on P5/P6 |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
@@ -44,7 +44,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3 and P1 passed; ADR-0004 and ADR-0005 accepted (2026-12-15). Next: P2 (D3D11 pipeline budget).
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; ADR-0004 and ADR-0005 accepted (2026-12-15). Next: P5/P6 (tracking models and runtime, which gate ADR-0006/0007).
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.

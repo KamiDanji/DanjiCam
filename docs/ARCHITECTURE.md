@@ -199,11 +199,11 @@ sequenceDiagram
 ## 6. GPU resource management
 
 ### 6.1 Pooling
-`TexturePool` keys on (width, height, format, bind flags, misc flags). `GpuFramePtr` is a `std::shared_ptr<GpuFrame>` with a deleter that returns the texture to the pool. Steady state performs **zero** resource creations per frame. This is asserted in debug builds by a per-frame creation counter.
+`TexturePool` keys on (width, height, format, bind flags, misc flags). `GpuFramePtr` is a `std::shared_ptr<GpuFrame>` whose handle returns the texture to the pool. Steady state performs **zero** resource creations and **zero** heap allocations per frame: frame handles come from blocks the pool recycles (P2), and a test checks this. M1: the pool also creates each texture's SRV and RTV once, and `GpuFrame` exposes them, so no consumer creates or caches views per frame (P2 finding 7).
 
 ### 6.2 Working formats
 - Camera input: NV12/YUY2 (or decoded MJPEG) → converted once on the GPU into the working format.
-- Working format: `R16G16B16A16_FLOAT` linear for composition. Glow and additive effects need headroom. This costs about 16.6 MB per 1080p target and is confirmed in P2 against an RGBA8 sRGB budget.
+- Working format: `R16G16B16A16_FLOAT` linear for composition. Glow and additive effects need headroom. This costs about 16.6 MB per 1080p target. P2 confirmed it: about 0.5 ms of GPU time per frame more than RGBA8, in a total of about 1.5 ms p50 and 4 ms p99.
 - Output: NV12 1920×1080 (BT.709, limited range, **[PENDING P4]**: verify what consumers expect).
 
 ### 6.3 Transfers (allowed list)

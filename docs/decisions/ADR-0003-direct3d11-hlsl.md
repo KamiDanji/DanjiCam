@@ -9,7 +9,7 @@ The GPU API must interoperate with Media Foundation capture (D3D11 device manage
 ## Decision
 - Direct3D 11, feature level 11_1, requiring `ID3D11Device5` (shared fences).
 - HLSL Shader Model 5.0, compiled offline with FXC at build time for built-in shaders and with `D3DCompile` at runtime only for development hot reload.
-- Working color format: RGBA16F linear (confirmed in P2), output NV12 BT.709.
+- Working color format: RGBA16F linear, output NV12 BT.709. Confirmed by P2 (`docs/prototypes/P2.md`): the full frame (upload, conversion, 8 effect passes, NV12 output, readback) takes about 1.5 ms p50 and 4 ms p99 of GPU time on an RTX 4070. RGBA16F costs about 0.5 ms more than RGBA8.
 - One immediate context, owned by the output thread. Composition is recorded on a deferred context on the compose thread and executed by the output thread (ADR-0012).
 
 ## Alternatives
