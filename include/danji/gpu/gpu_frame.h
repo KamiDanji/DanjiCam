@@ -33,6 +33,13 @@ struct GpuFrame {
     Size2D      size{};
     PixelFormat format = PixelFormat::RGBA16F;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    // Views created once per pooled texture and recycled with it (P2: creating
+    // views per frame costs allocations). Null when the texture lacks the bind flag.
+    // NV12: srv/rtv view the Y plane (R8), srvUV/rtvUV the chroma plane (R8G8).
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srvUV;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   rtv;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView>   rtvUV;
 };
 
 using GpuFramePtr = std::shared_ptr<const GpuFrame>;
