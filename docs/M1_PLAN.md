@@ -43,3 +43,20 @@ ADR-0012 gives the only D3D11 immediate context to the output thread. So:
 - Unit tests for mode selection, timestamp mapping, control mapping and the output
   clock and preview ring. Hardware tests carry the `hardware` label and are
   skipped when no camera is present.
+
+## Results (M1 complete, 2026-12-16)
+Hardware: Logitech Brio on USB 3, RTX 4070, Debug build. The owner ran the camera checks in the Studio.
+
+| Exit criterion | Result |
+|---|---|
+| Live Brio at 1080p60 and 2160p30 in the Studio, 60 Hz preview | **Met.** 1080p60: camera 60–61 fps. 4096×2160@30: camera 30–31 fps. Output 60.0 fps with 0 late ticks over a 6-minute session, including 3 mode switches |
+| Mode switch holds the last frame | **Met.** The owner saw a brief freeze and no "camera unavailable" frame. From restart to the first new frame took about 1.0 s. The restart time is now logged |
+| Unplug → `Lost` → unavailable frame; replug resumes | **Met.** Unplug was detected at once. Replug reopened the camera after about 5 s, with no restart. A replug that comes back at USB 2 speed (339 instead of 413 native types, no 1080p60 or 4K) falls back to 1080p30. The user's mode is now kept for the next full-speed replug (#32) |
+| "Prefer frame rate" holds 60 fps; delivered rate in `EngineStatus` | **Met.** 60.0 fps at 1080p60. Manual exposure stopped the Brio's gain control (black image), so the source now runs its own gain loop (#29). In the owner's dim room gain reaches 255/255 and the image is dark; the owner chose to keep 60 fps |
+| Steady state: no texture creation and no heap allocation per output frame | **Met.** `OutputSteadyState.NoTexturesAndNoHeapAllocationsPerFrame` counts `operator new` on the output thread over 119 frames while camera frames upload: 0. `OutputStats::texturesCreated` stays flat |
+| Unit, GPU and hardware tests | **Met.** 110 tests (unit, WARP gpu, lint); hardware tests are labelled and skip when there is no camera or it is busy |
+
+Open items carried forward:
+- Issue #30: Antigravity's UI. #33 fixed the FPS overwrite; "Prefer 60 FPS" and the hotkey badge are still open.
+- Hotkey (M4), compositor and fault policy (M3), governor and `gpuFrameMs` (M5).
+
