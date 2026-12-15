@@ -6,7 +6,8 @@ _Last updated: 2026-12-15_
 
 | Item | Status |
 |---|---|
-| PRD (`docs/PRD.md`) | Draft v0.1, **awaiting owner approval and answers to Q-01..Q-12** |
+| Git workflow and agent collaboration (`docs/development/`) | **Active.** Branches `main`, `develop`, `agent/claude/core-foundation`, `agent/antigravity/ui-vfx-studio`; one worktree per agent. |
+| PRD (`docs/PRD.md`) | Draft v0.1, **awaiting owner approval and answers to Q-01..Q-11** (Q-12 resolved: GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | Draft v0.1 |
 | Technology evaluation | Draft v0.1 |
 | Risks and prototypes | Draft v0.1 (P1–P8 defined, none started) |
@@ -31,4 +32,8 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-See PRD §7 (Q-01..Q-12) and `docs/M0_PLAN.md` §5.
+See PRD §7 (Q-01..Q-11) and `docs/M0_PLAN.md` §5.
+
+## Repository state
+- M0 documentation and interface headers are committed on `agent/claude/core-foundation` and are the baseline for Antigravity. They reach `develop` through the M0 PR.
+- Untracked copies of the same files remain in the integration workspace `C:\Dev\DanjiCam`. Remove them before updating `develop` there (INTEGRATION_GUIDE §6).

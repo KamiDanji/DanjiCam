@@ -14,3 +14,6 @@ Native Windows virtual camera studio for the Logitech Brio 4K: local face, body 
 | [docs/decisions/](docs/decisions/) | Architecture decision records |
 | [docs/api/](docs/api/) | Subsystem interface reference |
 | [docs/M0_PLAN.md](docs/M0_PLAN.md) | Proposed M0 implementation plan |
+| [docs/development/](docs/development/) | Git workflow, agent ownership, integration guide |
+
+Contributors (human or agent): read [docs/development/GIT_WORKFLOW.md](docs/development/GIT_WORKFLOW.md) before your first commit. Do not commit directly to `main` or `develop`.

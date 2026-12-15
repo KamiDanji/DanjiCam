@@ -334,7 +334,9 @@ Measured: output fps and jitter, game fps delta with Danji Cam on/off, hotkey la
 
 | Area | Owner | Interface boundary |
 |---|---|---|
-| Core, GPU, Capture, Tracking, Gesture, Compositor, Output, VCam, App | Claude (lead engineer) | `include/danji/*` |
-| VFX effects, asset library, Studio UI, effect editor | Antigravity | `include/danji/vfx/effect.h`, `app::EngineController` |
+| Core, GPU, Capture, Tracking, Gesture, Compositor, Output, VCam, App, build and CI, integration | Claude (lead engineer) | `include/danji/*` |
+| VFX effects and effect HLSL, particle system, effect library, Studio UI, effect editor | Antigravity | `include/danji/vfx/effect.h`, `app::EngineController` |
 
-Changes to `include/danji/**` require an ADR or API doc update and review by both owners. Work happens on isolated branches and merges through reviewed pull requests.
+Changes to `include/danji/**` require an ADR or API doc update and review by both owners. Work happens on isolated branches and worktrees, and merges through reviewed pull requests into `develop`.
+
+Process details: [GIT_WORKFLOW.md](development/GIT_WORKFLOW.md) (branches, worktrees, merge strategy), [AGENT_OWNERSHIP.md](development/AGENT_OWNERSHIP.md) (path-level ownership and coordination rules), and [INTEGRATION_GUIDE.md](development/INTEGRATION_GUIDE.md) (PR review, merge, conflict resolution, releases).

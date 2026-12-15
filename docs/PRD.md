@@ -219,7 +219,7 @@ All acceptance criteria below are **Proposed** and need approval.
 | Q-09 | Is an installer that needs admin rights acceptable? | Virtual camera COM registration must be in HKLM. | Yes. |
 | Q-10 | Project license and distribution model (commercial, closed source, open source)? | Qt LGPL obligations, NVIDIA redistribution terms. | Closed source, Qt under LGPLv3 with dynamic linking. |
 | Q-11 | Should other UVC cameras be supported? | Test matrix. | Any UVC camera works on a best-effort basis. Only the Brio is certified. |
-| Q-12 | Where is the repository hosted (GitHub?) for CI and Antigravity pull requests? | CI implementation. | GitHub with GitHub Actions. |
+| Q-12 | Where is the repository hosted (GitHub?) for CI and Antigravity pull requests? | CI implementation. | **Resolved 2026-12-15:** GitHub (`KamiDanji/DanjiCam`). CI on GitHub Actions per M0.11. |
 
 ## 8. Glossary
 
