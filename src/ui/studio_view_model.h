@@ -63,6 +63,14 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantMap selectedLayerInfo READ selectedLayerInfo NOTIFY selectedLayerChanged)
     Q_PROPERTY(QVariantList selectedLayerParams READ selectedLayerParams NOTIFY selectedLayerChanged)
 
+    // Presets, Custom Assets (FR-13), and Camera/Hotkey Settings (FR-06, FR-07, EM-03).
+    Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
+    Q_PROPERTY(QVariantList importedAssets READ importedAssets NOTIFY assetsChanged)
+    Q_PROPERTY(QString assetImportError READ assetImportError NOTIFY assetsChanged)
+    Q_PROPERTY(QVariantList availableCameras READ availableCameras NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList availableCameraModes READ availableCameraModes NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList cameraControls READ cameraControls NOTIFY statusChanged)
+
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
                     QObject* parent = nullptr);
@@ -113,6 +121,13 @@ public:
     [[nodiscard]] QVariantMap  selectedLayerInfo() const;
     [[nodiscard]] QVariantList selectedLayerParams() const;
 
+    [[nodiscard]] QVariantList presets() const;
+    [[nodiscard]] QVariantList importedAssets() const;
+    [[nodiscard]] QString      assetImportError() const { return assetImportError_; }
+    [[nodiscard]] QVariantList availableCameras() const;
+    [[nodiscard]] QVariantList availableCameraModes() const;
+    [[nodiscard]] QVariantList cameraControls() const;
+
     // C++ access for SyntheticPreviewItem.
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
     void                                 updateTelemetry(double fps, double frameMs);
@@ -135,6 +150,17 @@ public:
     Q_INVOKABLE void triggerEffect(const QString& layerId);
     Q_INVOKABLE void triggerAllBursts();
 
+    // Presets, Assets, and Camera/Hotkey Settings actions.
+    Q_INVOKABLE void applyPreset(const QString& presetId);
+    Q_INVOKABLE void saveCurrentAsPreset(const QString& name);
+    Q_INVOKABLE void deletePreset(const QString& presetId);
+    Q_INVOKABLE bool importAssetFromPath(const QString& filePath);
+    Q_INVOKABLE void removeAsset(const QString& assetId);
+    Q_INVOKABLE void selectCamera(const QString& symbolicLink);
+    Q_INVOKABLE void selectCameraMode(int modeIndex);
+    Q_INVOKABLE void setCameraControl(const QString& controlName, int value);
+    Q_INVOKABLE void setEmergencyHotkeyPreset(const QString& displayText, int modifiers, int virtualKey);
+
 signals:
     void rhiNameChanged();
     void activeNavChanged();
@@ -143,9 +169,29 @@ signals:
     void libraryFilterChanged();
     void layerStackChanged();
     void selectedLayerChanged();
+    void presetsChanged();
+    void assetsChanged();
     void burstTriggered(const QString& layerId);
 
 private:
+    struct PresetEntry {
+        QString         id;
+        QString         name;
+        QString         description;
+        bool            builtin = false;
+        vfx::LayerStack stack;
+    };
+    struct AssetEntry {
+        QString id;
+        QString name;
+        QString format;
+        QString dimensions;
+        int     sizeKb  = 0;
+        bool    builtin = false;
+    };
+
+    void                          seedPresetsAndAssets();
+    vfx::Layer                    makeDefaultLayer(std::string_view typeId);
     void                          applyStatus(const app::EngineStatus& status);
     void                          applyLayerStack(const vfx::LayerStack& stack);
     const vfx::EffectDescriptor*  findDescriptor(std::string_view typeId) const noexcept;
@@ -168,9 +214,14 @@ private:
     QString                           searchQuery_;
     QString                           selectedCategory_ = QStringLiteral("All");
 
-    vfx::LayerStack layerStack_;
-    QString         selectedLayerId_;
-    std::uint64_t   nextLayerNum_ = 100;
+    vfx::LayerStack          layerStack_;
+    QString                  selectedLayerId_;
+    std::uint64_t            nextLayerNum_  = 100;
+    std::uint64_t            nextPresetNum_ = 1;
+    std::uint64_t            nextAssetNum_  = 1;
+    std::vector<PresetEntry> presets_;
+    std::vector<AssetEntry>  assets_;
+    QString                  assetImportError_;
 };
 
 }  // namespace danji::ui
