@@ -210,6 +210,12 @@ void StudioViewModel::setActiveNav(const QString& nav) {
     emit activeNavChanged();
 }
 
+void StudioViewModel::setTheaterMode(bool enabled) {
+    if (theaterMode_ == enabled) return;
+    theaterMode_ = enabled;
+    emit theaterModeChanged();
+}
+
 bool StudioViewModel::cameraConnected() const {
     return status_.camera == capture::CameraStatus::Running ||
            status_.camera == capture::CameraStatus::Starting;
@@ -564,6 +570,40 @@ void StudioViewModel::addLayer(const QString& effectTypeId) {
     selectedLayerId_ = QString::fromStdString(layer.id);
     next.layers.push_back(std::move(layer));
     commitLayerStack(std::move(next), QStringLiteral("Add Layer"));
+}
+
+void StudioViewModel::duplicateLayer(const QString& layerId) {
+    vfx::LayerStack   next   = layerStack_;
+    const std::string target = layerId.toStdString();
+    const auto it = std::ranges::find_if(
+        next.layers, [&target](const vfx::Layer& l) { return l.id == target; });
+    if (it == next.layers.end()) return;
+
+    vfx::Layer copy = *it;
+    copy.id         = "layer_" + std::to_string(nextLayerNum_++);
+    selectedLayerId_ = QString::fromStdString(copy.id);
+    next.layers.insert(std::next(it), std::move(copy));
+    commitLayerStack(std::move(next), QStringLiteral("Duplicate Layer"));
+}
+
+void StudioViewModel::resetLayerParams(const QString& layerId) {
+    vfx::LayerStack   next   = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id != target) continue;
+        const auto* desc = findDescriptor(layer.effectType);
+        if (desc == nullptr) return;
+
+        layer.opacity = 1.f;
+        layer.blend   = desc->defaultBlend;
+        layer.anchor  = desc->defaultAnchor;
+        layer.params.clear();
+        for (const auto& spec : desc->parameters) {
+            layer.params.emplace(spec.id, spec.defaultValue);
+        }
+        commitLayerStack(std::move(next), QStringLiteral("Reset Layer"));
+        return;
+    }
 }
 
 void StudioViewModel::removeLayer(const QString& layerId) {

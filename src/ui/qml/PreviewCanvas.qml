@@ -114,6 +114,29 @@ Item {
 
             Rectangle {
                 height: 28
+                width: theaterLbl.implicitWidth + 18
+                radius: Theme.radiusSm
+                color: root.viewModel.theaterMode ? Theme.accentSoft : Theme.bgCard
+                border.color: root.viewModel.theaterMode ? Theme.accent : Theme.border
+
+                Text {
+                    id: theaterLbl
+                    anchors.centerIn: parent
+                    text: root.viewModel.theaterMode ? qsTr("Exit Theater") : qsTr("Theater")
+                    color: root.viewModel.theaterMode ? Theme.accent : Theme.textSecondary
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.viewModel.theaterMode = !root.viewModel.theaterMode
+                }
+            }
+
+            Rectangle {
+                height: 28
                 width: trackHudLbl.implicitWidth + 18
                 radius: Theme.radiusSm
                 color: root.viewModel.showTrackingOverlay ? Theme.cyanSoft : Theme.bgCard

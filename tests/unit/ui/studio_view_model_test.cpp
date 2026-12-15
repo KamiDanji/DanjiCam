@@ -354,5 +354,42 @@ TEST(StudioViewModelTest, TrackingDebugOverlayIngestsTrackingResultSnapshot) {
     EXPECT_EQ(rHandOut.value(QStringLiteral("points")).toList().size(), 21);
 }
 
+TEST(StudioViewModelTest, DuplicateResetLayerAndTheaterMode) {
+    ScopedTempPath store("danjicam_test_dup_reset_theater.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    EXPECT_FALSE(vm.theaterMode());
+    vm.setTheaterMode(true);
+    EXPECT_TRUE(vm.theaterMode());
+
+    const auto    initialCount = vm.layers().size();
+    const QString origId       = vm.selectedLayerId();
+    ASSERT_FALSE(origId.isEmpty());
+
+    vm.setLayerOpacity(origId, 0.35);
+    vm.setLayerBlendMode(origId, QStringLiteral("Multiply"));
+
+    // Duplicate preserves opacity & blend mode with a new ID and is undoable.
+    vm.duplicateLayer(origId);
+    ASSERT_EQ(vm.layers().size(), initialCount + 1);
+    const QString dupId = vm.selectedLayerId();
+    EXPECT_NE(dupId, origId);
+    EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 0.35, 1e-4);
+    EXPECT_EQ(vm.selectedLayerInfo().value(QStringLiteral("blendMode")).toString(),
+              QStringLiteral("Multiply"));
+
+    // Reset restores opacity to 1.0 and effect defaults, and is undoable.
+    vm.resetLayerParams(dupId);
+    EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 1.0, 1e-4);
+    EXPECT_EQ(vm.undoLabel(), QStringLiteral("Reset Layer"));
+
+    vm.undo();
+    EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 0.35, 1e-4);
+    vm.undo();
+    EXPECT_EQ(vm.layers().size(), initialCount);
+}
+
 }  // namespace
 }  // namespace danji::ui
