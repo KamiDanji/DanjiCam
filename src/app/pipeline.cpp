@@ -144,11 +144,15 @@ public:
             if (!camera_) return makeError(ErrorCode::NotFound, "no camera is open");
             const auto match = detail::findMode(camera_->supportedModes(), mode);
             if (!match) return makeError(ErrorCode::InvalidArgument, "the camera does not offer that mode");
+            const auto started = steady_clock::now();
             if (auto r = camera_->switchMode(*match); !r) return r;
             wantedMode_   = *match;
             statusDirty_ = true;
-            log::info("engine: camera mode {}x{} @ {:.2f}", match->size.width, match->size.height,
-                      match->rate.fps());
+            // The output repeats the last frame meanwhile; past cameraTimeout (1 s)
+            // it would show the unavailable frame. The first new frame is logged by capture.
+            log::info("engine: camera mode {}x{} @ {:.2f} (restart took {} ms)", match->size.width,
+                      match->size.height, match->rate.fps(),
+                      std::chrono::duration_cast<std::chrono::milliseconds>(steady_clock::now() - started).count());
             return {};
         });
     }
