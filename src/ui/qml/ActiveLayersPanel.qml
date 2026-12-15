@@ -18,10 +18,10 @@ Rectangle {
         anchors.margins: 12
         spacing: 10
 
-        // Active Layers header
+        // Active Layers header + Undo / Redo controls
         Item {
             width: parent.width
-            height: 22
+            height: 24
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
@@ -30,12 +30,72 @@ Rectangle {
                 font.pixelSize: 13
                 font.bold: true
             }
-            Text {
+
+            Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("%1 active").arg(root.viewModel.layers.length)
-                color: Theme.textMuted
-                font.pixelSize: 11
+                spacing: 6
+
+                Rectangle {
+                    width: undoTxt.implicitWidth + 12
+                    height: 22
+                    radius: 4
+                    color: root.viewModel.canUndo && undoArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                    border.color: root.viewModel.canUndo ? Theme.borderStrong : Theme.border
+                    opacity: root.viewModel.canUndo ? 1.0 : 0.45
+
+                    Text {
+                        id: undoTxt
+                        anchors.centerIn: parent
+                        text: qsTr("Undo")
+                        color: root.viewModel.canUndo ? Theme.textPrimary : Theme.textMuted
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: undoArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: root.viewModel.canUndo
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.viewModel.undo()
+                    }
+                }
+
+                Rectangle {
+                    width: redoTxt.implicitWidth + 12
+                    height: 22
+                    radius: 4
+                    color: root.viewModel.canRedo && redoArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                    border.color: root.viewModel.canRedo ? Theme.borderStrong : Theme.border
+                    opacity: root.viewModel.canRedo ? 1.0 : 0.45
+
+                    Text {
+                        id: redoTxt
+                        anchors.centerIn: parent
+                        text: qsTr("Redo")
+                        color: root.viewModel.canRedo ? Theme.textPrimary : Theme.textMuted
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: redoArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: root.viewModel.canRedo
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.viewModel.redo()
+                    }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("%1").arg(root.viewModel.layers.length)
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
             }
         }
 

@@ -4,6 +4,7 @@
 #include "heart_particles_cs.h"
 #include "heart_particles_ps.h"
 #include "heart_particles_vs.h"
+#include "vfx_param_helpers.h"
 
 #include <algorithm>
 #include <array>
@@ -49,132 +50,6 @@ struct alignas(16) HeartSimParamsCb {
     std::uint32_t resetFlag;
 };
 static_assert(sizeof(HeartSimParamsCb) % 16 == 0);
-
-float getFloatParam(const ParamMap* params, std::string_view key, float fallback) noexcept {
-    if (params == nullptr) {
-        return fallback;
-    }
-    const auto it = params->find(key);
-    if (it == params->end()) {
-        return fallback;
-    }
-    if (const auto* f = std::get_if<float>(&it->second)) {
-        return *f;
-    }
-    if (const auto* i = std::get_if<std::int32_t>(&it->second)) {
-        return static_cast<float>(*i);
-    }
-    return fallback;
-}
-
-std::uint32_t getIntParam(const ParamMap* params, std::string_view key,
-                          std::uint32_t fallback) noexcept {
-    if (params == nullptr) {
-        return fallback;
-    }
-    const auto it = params->find(key);
-    if (it == params->end()) {
-        return fallback;
-    }
-    if (const auto* i = std::get_if<std::int32_t>(&it->second)) {
-        return static_cast<std::uint32_t>(std::max(0, *i));
-    }
-    if (const auto* f = std::get_if<float>(&it->second)) {
-        return static_cast<std::uint32_t>(std::max(0.f, *f));
-    }
-    return fallback;
-}
-
-std::array<float, 4> getColorParam(const ParamMap* params, std::string_view key,
-                                   std::array<float, 4> fallback) noexcept {
-    if (params == nullptr) {
-        return fallback;
-    }
-    const auto it = params->find(key);
-    if (it == params->end()) {
-        return fallback;
-    }
-    if (const auto* c = std::get_if<std::array<float, 4>>(&it->second)) {
-        return *c;
-    }
-    return fallback;
-}
-
-float srgbToLinear(float c) noexcept {
-    const float clamped = std::clamp(c, 0.f, 1.f);
-    return clamped <= 0.04045f ? (clamped / 12.92f) : std::pow((clamped + 0.055f) / 1.055f, 2.4f);
-}
-
-std::array<float, 2> resolveAnchorPosition(const Anchor& anchor,
-                                           const tracking::TrackingResult* tracking) noexcept {
-    // Default studio anchor: gently centered below mid-frame so hearts float upward.
-    constexpr std::array<float, 2> kDefaultPos{0.5f, 0.68f};
-
-    if (tracking == nullptr || !tracking->subject.has_value()) {
-        return kDefaultPos;
-    }
-    const auto& subject = *tracking->subject;
-
-    auto validLandmark = [](const tracking::Landmark& lm) noexcept {
-        return lm.confidence > 0.2f;
-    };
-
-    switch (anchor.kind) {
-        case AnchorKind::Face:
-            if (subject.face && !subject.face->landmarks.empty()) {
-                const auto& lm = subject.face->landmarks.front();
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
-                }
-            }
-            if (subject.body) {
-                const auto& nose = subject.body->joints[static_cast<std::size_t>(
-                    tracking::BodyJoint::Nose)];
-                if (validLandmark(nose)) {
-                    return {std::clamp(nose.x, 0.f, 1.f), std::clamp(nose.y, 0.f, 1.f)};
-                }
-            }
-            return kDefaultPos;
-
-        case AnchorKind::LeftHand:
-            if (subject.leftHand) {
-                const std::size_t idx =
-                    std::min<std::size_t>(anchor.index, tracking::kHandLandmarkCount - 1);
-                const auto& lm = subject.leftHand->landmarks[idx];
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
-                }
-            }
-            return kDefaultPos;
-
-        case AnchorKind::RightHand:
-            if (subject.rightHand) {
-                const std::size_t idx =
-                    std::min<std::size_t>(anchor.index, tracking::kHandLandmarkCount - 1);
-                const auto& lm = subject.rightHand->landmarks[idx];
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
-                }
-            }
-            return kDefaultPos;
-
-        case AnchorKind::BodyJoint:
-            if (subject.body) {
-                const std::size_t idx = std::min<std::size_t>(
-                    anchor.index, static_cast<std::size_t>(tracking::BodyJoint::Count) - 1);
-                const auto& lm = subject.body->joints[idx];
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
-                }
-            }
-            return kDefaultPos;
-
-        case AnchorKind::Screen:
-        case AnchorKind::Silhouette:
-        default:
-            return kDefaultPos;
-    }
-}
 
 std::uint32_t particleCapForQuality(QualityTier quality) noexcept {
     switch (quality) {
@@ -448,23 +323,23 @@ void HeartParticleEffect::render(const EffectRenderContext& ctx) {
     if (ctx.triggerGeneration != lastTriggerGeneration_) {
         lastTriggerGeneration_ = ctx.triggerGeneration;
         burstCount =
-            std::min(getIntParam(ctx.params, "burst_count", 36U), maxParticles);
+            std::min(detail::getIntParam(ctx.params, "burst_count", 36U), maxParticles);
     }
 
     const auto primarySrgb =
-        getColorParam(ctx.params, "primary_color", {1.0f, 0.28f, 0.56f, 1.0f});
+        detail::getColorParam(ctx.params, "primary_color", {1.0f, 0.28f, 0.56f, 1.0f});
     const auto secondarySrgb =
-        getColorParam(ctx.params, "secondary_color", {1.0f, 0.62f, 0.82f, 1.0f});
-    const auto anchorPos = resolveAnchorPosition(ctx.anchor, ctx.tracking);
+        detail::getColorParam(ctx.params, "secondary_color", {1.0f, 0.62f, 0.82f, 1.0f});
+    const auto anchorPos = detail::resolveAnchorPosition(ctx.anchor, ctx.tracking, {0.5f, 0.68f});
 
     HeartSimParamsCb cb{};
-    cb.primaryColor[0]   = srgbToLinear(primarySrgb[0]);
-    cb.primaryColor[1]   = srgbToLinear(primarySrgb[1]);
-    cb.primaryColor[2]   = srgbToLinear(primarySrgb[2]);
+    cb.primaryColor[0]   = detail::srgbToLinear(primarySrgb[0]);
+    cb.primaryColor[1]   = detail::srgbToLinear(primarySrgb[1]);
+    cb.primaryColor[2]   = detail::srgbToLinear(primarySrgb[2]);
     cb.primaryColor[3]   = 1.f;
-    cb.secondaryColor[0] = srgbToLinear(secondarySrgb[0]);
-    cb.secondaryColor[1] = srgbToLinear(secondarySrgb[1]);
-    cb.secondaryColor[2] = srgbToLinear(secondarySrgb[2]);
+    cb.secondaryColor[0] = detail::srgbToLinear(secondarySrgb[0]);
+    cb.secondaryColor[1] = detail::srgbToLinear(secondarySrgb[1]);
+    cb.secondaryColor[2] = detail::srgbToLinear(secondarySrgb[2]);
     cb.secondaryColor[3] = 1.f;
     cb.anchorPos[0]      = anchorPos[0];
     cb.anchorPos[1]      = anchorPos[1];
@@ -472,12 +347,12 @@ void HeartParticleEffect::render(const EffectRenderContext& ctx) {
     cb.targetSize[1]     = static_cast<float>(targetSize.height);
     cb.deltaTime         = dt;
     cb.elapsedTime       = elapsedSeconds_;
-    cb.emissionRate      = getFloatParam(ctx.params, "emission_rate", 28.f);
-    cb.baseSize          = getFloatParam(ctx.params, "heart_size", 0.036f);
-    cb.riseSpeed         = getFloatParam(ctx.params, "rise_speed", 0.24f);
-    cb.spread            = getFloatParam(ctx.params, "spread", 0.42f);
-    cb.glowIntensity     = getFloatParam(ctx.params, "glow_intensity", 1.35f);
-    cb.swayAmplitude     = getFloatParam(ctx.params, "sway_amplitude", 0.06f);
+    cb.emissionRate      = detail::getFloatParam(ctx.params, "emission_rate", 28.f);
+    cb.baseSize          = detail::getFloatParam(ctx.params, "heart_size", 0.036f);
+    cb.riseSpeed         = detail::getFloatParam(ctx.params, "rise_speed", 0.24f);
+    cb.spread            = detail::getFloatParam(ctx.params, "spread", 0.42f);
+    cb.glowIntensity     = detail::getFloatParam(ctx.params, "glow_intensity", 1.35f);
+    cb.swayAmplitude     = detail::getFloatParam(ctx.params, "sway_amplitude", 0.06f);
     cb.maxParticles      = maxParticles;
     cb.frameIndex        = static_cast<std::uint32_t>(ctx.frameIndex);
     cb.burstCount        = burstCount;

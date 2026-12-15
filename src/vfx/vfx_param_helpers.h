@@ -69,55 +69,104 @@ namespace danji::vfx::detail {
                                : std::pow((clamped + 0.055f) / 1.055f, 2.4f);
 }
 
-[[nodiscard]] inline std::array<float, 2> resolveAnchorPosition(
+struct ResolvedAnchor {
+    std::array<float, 2> pos{0.5f, 0.5f};
+    float                scale   = 1.f;
+    float                rollRad = 0.f;
+    bool                 tracked = false;
+};
+
+[[nodiscard]] inline ResolvedAnchor resolveAnchor(
     const Anchor& anchor, const tracking::TrackingResult* tracking,
     std::array<float, 2> defaultPos = {0.5f, 0.5f}) noexcept {
+    ResolvedAnchor out{.pos = defaultPos, .scale = 1.f, .rollRad = 0.f, .tracked = false};
     if (tracking == nullptr || !tracking->subject.has_value()) {
-        return defaultPos;
+        return out;
     }
     const auto& subject = *tracking->subject;
     auto validLandmark = [](const tracking::Landmark& lm) noexcept {
-        return lm.confidence > 0.2f;
+        return lm.confidence > 0.2f && std::isfinite(lm.x) && std::isfinite(lm.y);
     };
 
     switch (anchor.kind) {
         case AnchorKind::Face:
             if (subject.face && !subject.face->landmarks.empty()) {
-                const auto& lm = subject.face->landmarks.front();
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
+                const auto& lms = subject.face->landmarks;
+                float       sumX = 0.f, sumY = 0.f;
+                float       minX = 1.f, maxX = 0.f;
+                std::size_t validCount = 0;
+
+                // MediaPipe 468/478-point Face Mesh: use nose bridge (index 1) if valid,
+                // while estimating face width from the landmark bounds.
+                for (const auto& lm : lms) {
+                    if (!validLandmark(lm)) continue;
+                    const float cx = std::clamp(lm.x, 0.f, 1.f);
+                    const float cy = std::clamp(lm.y, 0.f, 1.f);
+                    sumX += cx;
+                    sumY += cy;
+                    minX = std::min(minX, cx);
+                    maxX = std::max(maxX, cx);
+                    ++validCount;
+                }
+                if (validCount > 0) {
+                    if (lms.size() >= 468 && validLandmark(lms[1])) {
+                        out.pos = {std::clamp(lms[1].x, 0.f, 1.f), std::clamp(lms[1].y, 0.f, 1.f)};
+                    } else {
+                        out.pos = {sumX / static_cast<float>(validCount),
+                                   sumY / static_cast<float>(validCount)};
+                    }
+                    const float faceWidth = maxX - minX;
+                    if (validCount >= 4 && faceWidth > 0.02f) {
+                        // Reference normalized face width ~0.24 at typical webcam framing.
+                        out.scale = std::clamp(faceWidth / 0.24f, 0.45f, 2.2f);
+                    }
+                    out.rollRad = std::isfinite(subject.face->roll) ? subject.face->roll : 0.f;
+                    out.tracked = true;
+                    return out;
                 }
             }
             if (subject.body) {
                 const auto& nose = subject.body->joints[static_cast<std::size_t>(
                     tracking::BodyJoint::Nose)];
                 if (validLandmark(nose)) {
-                    return {std::clamp(nose.x, 0.f, 1.f), std::clamp(nose.y, 0.f, 1.f)};
+                    out.pos     = {std::clamp(nose.x, 0.f, 1.f), std::clamp(nose.y, 0.f, 1.f)};
+                    out.tracked = true;
+                    return out;
                 }
             }
-            return defaultPos;
+            return out;
 
         case AnchorKind::LeftHand:
-            if (subject.leftHand) {
+        case AnchorKind::RightHand: {
+            const auto& handOpt = (anchor.kind == AnchorKind::LeftHand) ? subject.leftHand
+                                                                        : subject.rightHand;
+            if (handOpt) {
                 const std::size_t idx =
                     std::min<std::size_t>(anchor.index, tracking::kHandLandmarkCount - 1);
-                const auto& lm = subject.leftHand->landmarks[idx];
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
+                const tracking::Landmark* chosen = nullptr;
+                if (validLandmark(handOpt->landmarks[idx])) {
+                    chosen = &handOpt->landmarks[idx];
+                } else if (validLandmark(handOpt->landmarks[9])) {
+                    chosen = &handOpt->landmarks[9];  // palm center fallback
+                } else if (validLandmark(handOpt->landmarks[0])) {
+                    chosen = &handOpt->landmarks[0];  // wrist fallback
+                }
+                if (chosen != nullptr) {
+                    out.pos = {std::clamp(chosen->x, 0.f, 1.f), std::clamp(chosen->y, 0.f, 1.f)};
+                    if (validLandmark(handOpt->landmarks[0]) && validLandmark(handOpt->landmarks[9])) {
+                        const float dx = handOpt->landmarks[9].x - handOpt->landmarks[0].x;
+                        const float dy = handOpt->landmarks[9].y - handOpt->landmarks[0].y;
+                        const float palmLen = std::hypot(dx, dy);
+                        if (palmLen > 0.01f) {
+                            out.scale = std::clamp(palmLen / 0.12f, 0.5f, 2.0f);
+                        }
+                    }
+                    out.tracked = true;
+                    return out;
                 }
             }
-            return defaultPos;
-
-        case AnchorKind::RightHand:
-            if (subject.rightHand) {
-                const std::size_t idx =
-                    std::min<std::size_t>(anchor.index, tracking::kHandLandmarkCount - 1);
-                const auto& lm = subject.rightHand->landmarks[idx];
-                if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
-                }
-            }
-            return defaultPos;
+            return out;
+        }
 
         case AnchorKind::BodyJoint:
             if (subject.body) {
@@ -125,16 +174,38 @@ namespace danji::vfx::detail {
                     anchor.index, static_cast<std::size_t>(tracking::BodyJoint::Count) - 1);
                 const auto& lm = subject.body->joints[idx];
                 if (validLandmark(lm)) {
-                    return {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
+                    out.pos     = {std::clamp(lm.x, 0.f, 1.f), std::clamp(lm.y, 0.f, 1.f)};
+                    out.tracked = true;
+                    return out;
                 }
             }
-            return defaultPos;
+            return out;
+
+        case AnchorKind::Silhouette:
+            if (subject.body) {
+                const auto& ls = subject.body->joints[static_cast<std::size_t>(
+                    tracking::BodyJoint::LeftShoulder)];
+                const auto& rs = subject.body->joints[static_cast<std::size_t>(
+                    tracking::BodyJoint::RightShoulder)];
+                if (validLandmark(ls) && validLandmark(rs)) {
+                    out.pos = {std::clamp(0.5f * (ls.x + rs.x), 0.f, 1.f),
+                               std::clamp(0.5f * (ls.y + rs.y), 0.f, 1.f)};
+                    out.tracked = true;
+                    return out;
+                }
+            }
+            return out;
 
         case AnchorKind::Screen:
-        case AnchorKind::Silhouette:
         default:
-            return defaultPos;
+            return out;
     }
+}
+
+[[nodiscard]] inline std::array<float, 2> resolveAnchorPosition(
+    const Anchor& anchor, const tracking::TrackingResult* tracking,
+    std::array<float, 2> defaultPos = {0.5f, 0.5f}) noexcept {
+    return resolveAnchor(anchor, tracking, defaultPos).pos;
 }
 
 [[nodiscard]] inline std::uint32_t particleCap(QualityTier quality, std::uint32_t low,

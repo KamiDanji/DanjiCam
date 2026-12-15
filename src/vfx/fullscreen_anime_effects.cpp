@@ -76,7 +76,7 @@ struct alignas(16) BlushParamsCb {
     float         intensity;
     float         cheekSpread;
     std::uint32_t showLines;
-    float         pad0;
+    float         headRollRad;
 };
 static_assert(sizeof(BlushParamsCb) % 16 == 0);
 
@@ -438,7 +438,7 @@ void CustomSpriteEffect::render(const EffectRenderContext& ctx) {
         (ctx.assets != nullptr && !assetId.empty()) ? ctx.assets->resolveTexture(assetId) : nullptr;
 
     const auto col    = detail::getColorParam(ctx.params, "tint_color", {1.f, 1.f, 1.f, 1.f});
-    const auto anchor = detail::resolveAnchorPosition(ctx.anchor, ctx.tracking, {0.5f, 0.36f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.36f});
     const float deg   = detail::getFloatParam(ctx.params, "rotation", 0.f);
 
     SpriteParamsCb cb{};
@@ -446,12 +446,12 @@ void CustomSpriteEffect::render(const EffectRenderContext& ctx) {
     cb.tintColor[1]  = detail::srgbToLinear(col[1]);
     cb.tintColor[2]  = detail::srgbToLinear(col[2]);
     cb.tintColor[3]  = 1.f;
-    cb.anchorPos[0]  = anchor[0];
-    cb.anchorPos[1]  = anchor[1];
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
     cb.targetSize[0] = static_cast<float>(sz.width);
     cb.targetSize[1] = static_cast<float>(sz.height);
-    cb.scale         = detail::getFloatParam(ctx.params, "scale", 0.28f);
-    cb.rotationRad   = deg * 0.0174532925f;
+    cb.scale         = detail::getFloatParam(ctx.params, "scale", 0.28f) * anchor.scale;
+    cb.rotationRad   = deg * 0.0174532925f + anchor.rollRad;
     cb.bobAmplitude  = detail::getFloatParam(ctx.params, "bob_amplitude", 0.015f);
     cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
     cb.hasTexture    = (spriteSrv != nullptr) ? 1U : 0U;
@@ -504,20 +504,21 @@ void AnimeBlushEffect::render(const EffectRenderContext& ctx) {
     const Size2D sz =
         (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
     const auto col    = detail::getColorParam(ctx.params, "blush_color", {1.f, 0.36f, 0.56f, 1.f});
-    const auto anchor = detail::resolveAnchorPosition(ctx.anchor, ctx.tracking, {0.5f, 0.40f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.40f});
 
     BlushParamsCb cb{};
     cb.blushColor[0] = detail::srgbToLinear(col[0]);
     cb.blushColor[1] = detail::srgbToLinear(col[1]);
     cb.blushColor[2] = detail::srgbToLinear(col[2]);
     cb.blushColor[3] = 1.f;
-    cb.anchorPos[0]  = anchor[0];
-    cb.anchorPos[1]  = anchor[1];
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
     cb.targetSize[0] = static_cast<float>(sz.width);
     cb.targetSize[1] = static_cast<float>(sz.height);
     cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 0.85f);
-    cb.cheekSpread   = detail::getFloatParam(ctx.params, "cheek_spread", 0.14f);
+    cb.cheekSpread   = detail::getFloatParam(ctx.params, "cheek_spread", 0.14f) * anchor.scale;
     cb.showLines     = detail::getBoolParam(ctx.params, "show_lines", true) ? 1U : 0U;
+    cb.headRollRad   = anchor.rollRad;
     pass_.draw(ctx, &cb, sizeof(cb), nullptr);
 }
 

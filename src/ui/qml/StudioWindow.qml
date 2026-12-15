@@ -22,6 +22,16 @@ Window {
         onActivated: root.viewModel.toggleCleanOutput()
     }
 
+    // Studio layer-stack Undo / Redo shortcuts (Ctrl+Z / Ctrl+Y).
+    Shortcut {
+        sequence: StandardKey.Undo
+        onActivated: root.viewModel.undo()
+    }
+    Shortcut {
+        sequence: StandardKey.Redo
+        onActivated: root.viewModel.redo()
+    }
+
     Column {
         anchors.fill: parent
 

@@ -12,7 +12,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 namespace danji::ui {
@@ -72,9 +74,14 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QString selectedLayerId READ selectedLayerId WRITE setSelectedLayerId NOTIFY selectedLayerChanged)
     Q_PROPERTY(QVariantMap selectedLayerInfo READ selectedLayerInfo NOTIFY selectedLayerChanged)
     Q_PROPERTY(QVariantList selectedLayerParams READ selectedLayerParams NOTIFY selectedLayerChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY historyChanged)
+    Q_PROPERTY(QString redoLabel READ redoLabel NOTIFY historyChanged)
 
     // Presets, Custom Assets (FR-13), and Camera/Hotkey Settings (FR-06, FR-07, EM-03).
     Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
+    Q_PROPERTY(QString presetStatusMessage READ presetStatusMessage NOTIFY presetsChanged)
     Q_PROPERTY(QVariantList importedAssets READ importedAssets NOTIFY assetsChanged)
     Q_PROPERTY(QString assetImportError READ assetImportError NOTIFY assetsChanged)
     Q_PROPERTY(QVariantList availableCameras READ availableCameras NOTIFY statusChanged)
@@ -87,7 +94,7 @@ class StudioViewModel final : public QObject {
 
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
-                    QObject* parent = nullptr);
+                    QObject* parent = nullptr, std::filesystem::path presetStorePath = {});
     ~StudioViewModel() override;
 
     [[nodiscard]] QString versionText() const { return versionText_; }
@@ -144,8 +151,13 @@ public:
     void                       setSelectedLayerId(const QString& id);
     [[nodiscard]] QVariantMap  selectedLayerInfo() const;
     [[nodiscard]] QVariantList selectedLayerParams() const;
+    [[nodiscard]] bool         canUndo() const { return !undoStack_.empty(); }
+    [[nodiscard]] bool         canRedo() const { return !redoStack_.empty(); }
+    [[nodiscard]] QString      undoLabel() const;
+    [[nodiscard]] QString      redoLabel() const;
 
     [[nodiscard]] QVariantList presets() const;
+    [[nodiscard]] QString      presetStatusMessage() const { return presetStatusMessage_; }
     [[nodiscard]] QVariantList importedAssets() const;
     [[nodiscard]] QString      assetImportError() const { return assetImportError_; }
     [[nodiscard]] QVariantList availableCameras() const;
@@ -176,11 +188,15 @@ public:
     Q_INVOKABLE void setLayerParam(const QString& layerId, const QString& paramId, const QVariant& value);
     Q_INVOKABLE void triggerEffect(const QString& layerId);
     Q_INVOKABLE void triggerAllBursts();
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
 
     // Presets, Assets, and Camera/Hotkey Settings actions.
     Q_INVOKABLE void applyPreset(const QString& presetId);
     Q_INVOKABLE void saveCurrentAsPreset(const QString& name);
     Q_INVOKABLE void deletePreset(const QString& presetId);
+    Q_INVOKABLE bool exportPresetToPath(const QString& presetId, const QString& filePath);
+    Q_INVOKABLE bool importPresetFromPath(const QString& filePath);
     Q_INVOKABLE bool importAssetFromPath(const QString& filePath);
     Q_INVOKABLE void removeAsset(const QString& assetId);
     Q_INVOKABLE void selectCamera(const QString& symbolicLink);
@@ -205,6 +221,7 @@ signals:
     void libraryFilterChanged();
     void layerStackChanged();
     void selectedLayerChanged();
+    void historyChanged();
     void presetsChanged();
     void assetsChanged();
     void gestureMappingsChanged();
@@ -227,13 +244,23 @@ private:
         bool    builtin = false;
     };
 
+    struct HistoryEntry {
+        vfx::LayerStack stack;
+        QString         selectedLayerId;
+        QString         label;
+    };
+
     void                          seedPresetsAndAssets();
+    void                          loadPersistedPresets();
+    void                          persistUserPresets();
     vfx::Layer                    makeDefaultLayer(std::string_view typeId);
     void                          applyStatus(const app::EngineStatus& status);
     void                          applyLayerStack(const vfx::LayerStack& stack);
     const vfx::EffectDescriptor*  findDescriptor(std::string_view typeId) const noexcept;
     const vfx::Layer*             findLayer(const QString& layerId) const;
-    void                          commitLayerStack(vfx::LayerStack nextStack);
+    void                          commitLayerStack(vfx::LayerStack nextStack,
+                                                   const QString&  historyLabel = {},
+                                                   const QString&  coalesceKey  = {});
 
     app::EngineController& controller_;
     Subscription           statusSub_;
@@ -253,9 +280,15 @@ private:
 
     vfx::LayerStack          layerStack_;
     QString                  selectedLayerId_;
+    std::vector<HistoryEntry> undoStack_;
+    std::vector<HistoryEntry> redoStack_;
+    QString                   lastEditKey_;
+    std::chrono::steady_clock::time_point lastEditTime_{};
     std::uint64_t            nextLayerNum_  = 100;
     std::uint64_t            nextPresetNum_ = 1;
     std::uint64_t            nextAssetNum_  = 1;
+    std::filesystem::path    presetStorePath_;
+    QString                  presetStatusMessage_;
     std::vector<PresetEntry>                presets_;
     std::vector<AssetEntry>                 assets_;
     QString                                 assetImportError_;
