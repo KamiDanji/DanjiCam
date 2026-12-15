@@ -1,13 +1,14 @@
-// GPU tests for WIC-to-D3D11 AssetStore (IAssetResolver) and CustomSpriteEffect on WARP.
+// GPU tests for thread-safe WIC-to-D3D11 AssetStore (LatestValue snapshots)
+// and CustomSpriteEffect on a deferred context (WARP D3D11_1).
 #include <danji/gpu/gpu_device.h>
 #include <danji/gpu/texture_pool.h>
 #include <danji/vfx/asset_store.h>
 #include <danji/vfx/registry.h>
 
 #include <gtest/gtest.h>
+#include <objbase.h>
 #include <wrl/client.h>
 
-#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -28,12 +29,28 @@ constexpr std::uint8_t kMinimal1x1Png[] = {
     0xAE, 0x42, 0x60, 0x82,
 };
 
-TEST(AssetStoreGpuTest, ImportsPngWithWicResolvesSrvRendersSpriteAndReloadsOnWarp) {
+struct ComScope {
+    bool active = false;
+    ComScope() {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        active = (hr == S_OK || hr == S_FALSE);
+    }
+    ~ComScope() {
+        if (active) CoUninitialize();
+    }
+};
+
+TEST(AssetStoreGpuTest, ImportsPngWithWicSnapshotsSafelyAcrossRemoveAndRendersOnDeferredCtx) {
+    ComScope com;
+
     auto deviceRes = gpu::GpuDevice::create({.adapter = gpu::AdapterPreference::Warp,
                                              .debugLayer = false,
                                              .videoSupport = false});
     ASSERT_TRUE(deviceRes.has_value()) << deviceRes.error().message;
     auto& gpuDevice = **deviceRes;
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
 
     const auto tmpPath = std::filesystem::temp_directory_path() / "danjicam_test_sprite.png";
     {
@@ -51,7 +68,6 @@ TEST(AssetStoreGpuTest, ImportsPngWithWicResolvesSrvRendersSpriteAndReloadsOnWar
     } cleanup{tmpPath};
 
     AssetStore store;
-    // Reject missing and unsupported files.
     EXPECT_FALSE(store.importImage(gpuDevice.device(), "C:/does_not_exist_12345.png").has_value());
 
     // Import valid PNG via WIC -> D3D11 RGBA8_sRGB SRV.
@@ -59,10 +75,13 @@ TEST(AssetStoreGpuTest, ImportsPngWithWicResolvesSrvRendersSpriteAndReloadsOnWar
     ASSERT_TRUE(imported.has_value()) << imported.error().message;
     EXPECT_EQ(imported->size.width, 1U);
     EXPECT_EQ(imported->size.height, 1U);
-    EXPECT_NE(store.resolveTexture(imported->id), nullptr);
     EXPECT_EQ(store.list().size(), 1U);
 
-    // Render CustomSpriteEffect using ctx.assets = &store.
+    // Compose thread captures an immutable snapshot for the frame.
+    const AssetSnapshot inFlightSnapshot = store.captureSnapshot();
+    ASSERT_NE(inFlightSnapshot.resolveTexture(imported->id), nullptr);
+
+    // Render CustomSpriteEffect on a deferred context using the captured snapshot.
     EffectRegistry registry;
     registerBuiltinEffects(registry);
     auto spriteEffect = registry.create("danji.custom_sprite");
@@ -85,23 +104,30 @@ TEST(AssetStoreGpuTest, ImportsPngWithWicResolvesSrvRendersSpriteAndReloadsOnWar
     params.emplace("scale", 0.35f);
 
     EffectRenderContext ctx{};
-    ctx.context    = &gpuDevice.immediateContext();
+    ctx.context    = deferredCtx.Get();
     ctx.target     = rtv.Get();
     ctx.targetSize = kSize;
-    ctx.assets     = &store;
+    ctx.assets     = &inFlightSnapshot;
     ctx.deltaTime  = std::chrono::milliseconds(16);
     ctx.params     = &params;
     spriteEffect->render(ctx);
+
+    Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+    ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+    gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
     spriteEffect->release();
 
     // Simulate GPU device loss -> releaseGpuResources -> reloadAll.
     store.releaseGpuResources();
-    EXPECT_EQ(store.resolveTexture(imported->id), nullptr);
+    EXPECT_EQ(store.captureSnapshot().resolveTexture(imported->id), nullptr);
+    // The earlier in-flight snapshot still holds its SRV alive safely until dropped!
+    EXPECT_NE(inFlightSnapshot.resolveTexture(imported->id), nullptr);
+
     ASSERT_TRUE(store.reloadAll(gpuDevice.device()).has_value());
-    EXPECT_NE(store.resolveTexture(imported->id), nullptr);
+    EXPECT_NE(store.captureSnapshot().resolveTexture(imported->id), nullptr);
 
     EXPECT_TRUE(store.remove(imported->id));
-    EXPECT_EQ(store.resolveTexture(imported->id), nullptr);
+    EXPECT_EQ(store.captureSnapshot().resolveTexture(imported->id), nullptr);
     EXPECT_TRUE(store.list().empty());
     EXPECT_EQ(gpuDevice.removedReason(), S_OK);
 }

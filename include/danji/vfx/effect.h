@@ -54,7 +54,10 @@ struct Anchor {
 };
 
 // Read-only lookup for custom imported GPU textures (FR-13).
-// Valid on the render thread for the duration of render().
+// Valid on the compose thread for the duration of render().
+// Ownership: the returned SRV is borrowed and valid until render() returns; the
+// caller must NOT Release() it or retain it across frames. Missing or unloaded
+// asset IDs return nullptr, which the effect must handle safely (e.g. skip draw).
 class IAssetResolver {
 public:
     virtual ~IAssetResolver() = default;
@@ -77,7 +80,7 @@ struct EffectDescriptor {
 
 // Everything an effect may read during render(). Valid only for the duration of render().
 struct EffectRenderContext {
-    ID3D11DeviceContext4*           context           = nullptr;  // render thread only
+    ID3D11DeviceContext3*           context           = nullptr;  // compose thread's deferred context
     const gpu::GpuFrame*            camera            = nullptr;  // current camera frame (read-only)
     ID3D11ShaderResourceView*       cameraSrv         = nullptr;  // SRV for camera (working format)
     ID3D11ShaderResourceView*       sceneBelow        = nullptr;  // composite of layers below this one
@@ -85,9 +88,9 @@ struct EffectRenderContext {
     Size2D                          targetSize{};                 // dimensions of target
     const tracking::TrackingResult* tracking          = nullptr;  // extrapolated to outputTime; may be null
     ID3D11ShaderResourceView*       segmentationSrv   = nullptr;  // SRV for tracking->segmentation; may be null
-    const IAssetResolver*           assets            = nullptr;  // custom imported asset SRVs; may be null
+    const IAssetResolver*           assets            = nullptr;  // borrowed per-frame asset snapshot; may be null
     Timestamp                       outputTime{};
-    Duration                        deltaTime{};                  // clamped step since previous render tick
+    Duration                        deltaTime{};                  // clamped step since previous compose tick
     std::uint64_t                   frameIndex        = 0;        // monotonic output frame counter
     std::optional<Duration>         timeSinceTrigger;             // nullopt if never triggered
     std::uint64_t                   triggerGeneration = 0;        // increments on each TriggerEffect event
@@ -98,8 +101,13 @@ struct EffectRenderContext {
 
 // One IEffect instance is owned per Layer::id by the compositor so stateful
 // effects (e.g. GPU particle buffers) maintain independent per-layer state.
-// Rules (enforced in review): no CPU readbacks, no blocking, no resource
-// creation inside render(), no references kept to context data after return.
+//
+// Rules (enforced in review, ADR-0012):
+// - Deferred context only: Map only dynamic resources with WRITE_DISCARD or
+//   NO_OVERWRITE; no queries, fences, or Flush.
+// - No CPU readbacks, no blocking, no GPU resource creation, and no heap
+//   allocations anywhere inside render().
+// - Keep no references to context pointers or borrowed SRVs after render() returns.
 class IEffect {
 public:
     virtual ~IEffect() = default;
@@ -119,7 +127,7 @@ public:
 using EffectFactory = std::function<std::unique_ptr<IEffect>()>;
 
 // One layer in the stack. LayerStack is an immutable value snapshot handed to
-// the render thread each frame (UI edits produce a new snapshot).
+// the compose thread each frame (UI edits produce a new snapshot).
 struct Layer {
     std::string id;
     std::string effectType;

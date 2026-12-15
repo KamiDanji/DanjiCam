@@ -192,13 +192,16 @@ VSOut VSMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
 float sdHeart(float2 p) {
     p.x = abs(p.x);
     p.y += 0.55;
+    float result = 0.0;
     if (p.y + p.x > 1.0) {
-        return length(p - float2(0.25, 0.75)) - 0.35355339;
+        result = length(p - float2(0.25, 0.75)) - 0.35355339;
+    } else {
+        float2 a = p - float2(0.0, 1.0);
+        float2 b = p - 0.5 * max(p.x + p.y, 0.0);
+        float d2 = min(dot(a, a), dot(b, b));
+        result = sqrt(d2) * sign(p.x - p.y);
     }
-    float2 a = p - float2(0.0, 1.0);
-    float2 b = p - 0.5 * max(p.x + p.y, 0.0);
-    float d2 = min(dot(a, a), dot(b, b));
-    return sqrt(d2) * sign(p.x - p.y);
+    return result;
 }
 
 float4 PSMain(VSOut input) : SV_Target {

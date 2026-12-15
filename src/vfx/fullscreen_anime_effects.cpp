@@ -1,11 +1,14 @@
 // Danji Cam — Fullscreen-pass anime GPU effects implementation (Direct3D 11 + HLSL SM 5.0).
 #include "fullscreen_anime_effects.h"
 
-#include "generated_custom_sprite_hlsl.h"
-#include "generated_neon_aura_hlsl.h"
-#include "generated_soft_bloom_hlsl.h"
-#include "generated_speedlines_hlsl.h"
-#include "shader_compiler.h"
+#include "custom_sprite_ps.h"
+#include "custom_sprite_vs.h"
+#include "neon_aura_ps.h"
+#include "neon_aura_vs.h"
+#include "soft_bloom_ps.h"
+#include "soft_bloom_vs.h"
+#include "speedlines_ps.h"
+#include "speedlines_vs.h"
 #include "vfx_param_helpers.h"
 
 #include <algorithm>
@@ -79,22 +82,17 @@ std::uint32_t auraStyleToIndex(std::string_view style) noexcept {
 // ---- FullscreenPassState ---------------------------------------------------
 
 Result<void> FullscreenPassState::prepare(ID3D11Device5& device, Size2D size,
-                                          std::string_view hlslSource, std::string_view sourceName,
+                                          std::span<const std::uint8_t> vsBytecode,
+                                          std::span<const std::uint8_t> psBytecode,
                                           UINT cbByteWidth) {
     release();
     outputSize = size;
 
-    auto vsBlob = compileHlsl(hlslSource, sourceName, "VSMain", "vs_5_0");
-    if (!vsBlob) return std::unexpected(vsBlob.error());
-    auto psBlob = compileHlsl(hlslSource, sourceName, "PSMain", "ps_5_0");
-    if (!psBlob) return std::unexpected(psBlob.error());
-
-    HRESULT hr = device.CreateVertexShader((*vsBlob)->GetBufferPointer(),
-                                           (*vsBlob)->GetBufferSize(), nullptr, &vs);
+    HRESULT hr =
+        device.CreateVertexShader(vsBytecode.data(), vsBytecode.size(), nullptr, &vs);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreateVertexShader failed", hr); }
 
-    hr = device.CreatePixelShader((*psBlob)->GetBufferPointer(), (*psBlob)->GetBufferSize(),
-                                  nullptr, &ps);
+    hr = device.CreatePixelShader(psBytecode.data(), psBytecode.size(), nullptr, &ps);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreatePixelShader failed", hr); }
 
     D3D11_BUFFER_DESC cbDesc{};
@@ -216,7 +214,7 @@ std::vector<ParamSpec> NeonAuraEffect::parameters() const {
 }
 
 Result<void> NeonAuraEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
-    return pass_.prepare(device, outputSize, kNeonAuraHlsl, "neon_aura.hlsl", sizeof(AuraParamsCb));
+    return pass_.prepare(device, outputSize, kNeonAuraVs, kNeonAuraPs, sizeof(AuraParamsCb));
 }
 
 Result<void> NeonAuraEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
@@ -273,7 +271,7 @@ std::vector<ParamSpec> SpeedlinesEffect::parameters() const {
 }
 
 Result<void> SpeedlinesEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
-    return pass_.prepare(device, outputSize, kSpeedlinesHlsl, "speedlines.hlsl", sizeof(SpeedlinesParamsCb));
+    return pass_.prepare(device, outputSize, kSpeedlinesVs, kSpeedlinesPs, sizeof(SpeedlinesParamsCb));
 }
 
 Result<void> SpeedlinesEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
@@ -325,7 +323,7 @@ std::vector<ParamSpec> SoftBloomEffect::parameters() const {
 }
 
 Result<void> SoftBloomEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
-    return pass_.prepare(device, outputSize, kSoftBloomHlsl, "soft_bloom.hlsl", sizeof(BloomParamsCb));
+    return pass_.prepare(device, outputSize, kSoftBloomVs, kSoftBloomPs, sizeof(BloomParamsCb));
 }
 
 Result<void> SoftBloomEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
@@ -382,7 +380,7 @@ std::vector<ParamSpec> CustomSpriteEffect::parameters() const {
 }
 
 Result<void> CustomSpriteEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
-    return pass_.prepare(device, outputSize, kCustomSpriteHlsl, "custom_sprite.hlsl",
+    return pass_.prepare(device, outputSize, kCustomSpriteVs, kCustomSpritePs,
                          sizeof(SpriteParamsCb));
 }
 
