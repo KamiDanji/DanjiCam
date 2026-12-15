@@ -85,4 +85,22 @@ private:
     FullscreenPassState pass_;
 };
 
+class CustomSpriteEffect final : public IEffect {
+public:
+    static constexpr std::string_view kTypeId = "danji.custom_sprite";
+    [[nodiscard]] static EffectDescriptor descriptor();
+
+    [[nodiscard]] std::string_view       typeId() const noexcept override { return kTypeId; }
+    [[nodiscard]] std::vector<ParamSpec> parameters() const override;
+
+    Result<void> prepare(ID3D11Device5& device, Size2D outputSize) override;
+    Result<void> resize(ID3D11Device5& device, Size2D outputSize) override;
+    void         reset() noexcept override;
+    void         render(const EffectRenderContext& ctx) override;
+    void         release() noexcept override;
+
+private:
+    FullscreenPassState pass_;
+};
+
 }  // namespace danji::vfx

@@ -64,6 +64,8 @@ void registerBuiltinEffects(EffectRegistry& registry) {
                                   [] { return std::make_unique<SpeedlinesEffect>(); });
     (void)registry.registerEffect(SoftBloomEffect::descriptor(),
                                   [] { return std::make_unique<SoftBloomEffect>(); });
+    (void)registry.registerEffect(CustomSpriteEffect::descriptor(),
+                                  [] { return std::make_unique<CustomSpriteEffect>(); });
 }
 
 }  // namespace danji::vfx

@@ -1,6 +1,7 @@
 // Danji Cam — Fullscreen-pass anime GPU effects implementation (Direct3D 11 + HLSL SM 5.0).
 #include "fullscreen_anime_effects.h"
 
+#include "generated_custom_sprite_hlsl.h"
 #include "generated_neon_aura_hlsl.h"
 #include "generated_soft_bloom_hlsl.h"
 #include "generated_speedlines_hlsl.h"
@@ -45,6 +46,19 @@ struct alignas(16) BloomParamsCb {
     float         pad0[3];
 };
 static_assert(sizeof(BloomParamsCb) % 16 == 0);
+
+struct alignas(16) SpriteParamsCb {
+    float         tintColor[4];
+    float         anchorPos[2];
+    float         targetSize[2];
+    float         scale;
+    float         rotationRad;
+    float         bobAmplitude;
+    float         elapsedTime;
+    std::uint32_t hasTexture;
+    float         pad0[3];
+};
+static_assert(sizeof(SpriteParamsCb) % 16 == 0);
 
 float stepElapsed(float& elapsed, Duration deltaTime) noexcept {
     const float rawDt = std::chrono::duration<float>(deltaTime).count();
@@ -334,5 +348,79 @@ void SoftBloomEffect::render(const EffectRenderContext& ctx) {
 }
 
 void SoftBloomEffect::release() noexcept { pass_.release(); }
+
+// ---- CustomSpriteEffect ----------------------------------------------------
+
+EffectDescriptor CustomSpriteEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Custom Sprite Sticker",
+        .category        = "Custom",
+        .description     = "Renders a user-imported PNG/JPG/WebP asset anchored to face, hands, or screen.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = CustomSpriteEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> CustomSpriteEffect::parameters() const {
+    return {
+        ParamSpec{.id = "asset_id", .displayName = "Image Asset", .group = "Asset",
+                  .defaultValue = std::string{}, .hint = ParamHint::AssetImage,
+                  .animatable = false},
+        ParamSpec{.id = "scale", .displayName = "Scale", .group = "Transform",
+                  .defaultValue = 0.28f, .min = 0.04f, .max = 1.2f, .step = 0.02f},
+        ParamSpec{.id = "rotation", .displayName = "Rotation (deg)", .group = "Transform",
+                  .defaultValue = 0.f, .min = -180.f, .max = 180.f, .step = 1.f},
+        ParamSpec{.id = "bob_amplitude", .displayName = "Float Bob", .group = "Motion",
+                  .defaultValue = 0.015f, .min = 0.f, .max = 0.1f, .step = 0.005f},
+        ParamSpec{.id = "tint_color", .displayName = "Tint", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> CustomSpriteEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kCustomSpriteHlsl, "custom_sprite.hlsl",
+                         sizeof(SpriteParamsCb));
+}
+
+Result<void> CustomSpriteEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void CustomSpriteEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void CustomSpriteEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const std::string_view assetId = detail::getStringParam(ctx.params, "asset_id", "");
+    ID3D11ShaderResourceView* spriteSrv =
+        (ctx.assets != nullptr && !assetId.empty()) ? ctx.assets->resolveTexture(assetId) : nullptr;
+
+    const auto col    = detail::getColorParam(ctx.params, "tint_color", {1.f, 1.f, 1.f, 1.f});
+    const auto anchor = detail::resolveAnchorPosition(ctx.anchor, ctx.tracking, {0.5f, 0.36f});
+    const float deg   = detail::getFloatParam(ctx.params, "rotation", 0.f);
+
+    SpriteParamsCb cb{};
+    cb.tintColor[0]  = detail::srgbToLinear(col[0]);
+    cb.tintColor[1]  = detail::srgbToLinear(col[1]);
+    cb.tintColor[2]  = detail::srgbToLinear(col[2]);
+    cb.tintColor[3]  = 1.f;
+    cb.anchorPos[0]  = anchor[0];
+    cb.anchorPos[1]  = anchor[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.scale         = detail::getFloatParam(ctx.params, "scale", 0.28f);
+    cb.rotationRad   = deg * 0.0174532925f;
+    cb.bobAmplitude  = detail::getFloatParam(ctx.params, "bob_amplitude", 0.015f);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.hasTexture    = (spriteSrv != nullptr) ? 1U : 0U;
+    pass_.draw(ctx, &cb, sizeof(cb), spriteSrv);
+}
+
+void CustomSpriteEffect::release() noexcept { pass_.release(); }
 
 }  // namespace danji::vfx
