@@ -1,5 +1,5 @@
 # ADR-0005: Native virtual camera via MFCreateVirtualCamera
-- Status: **Proposed — gated on P3 (transport) and P4 (Discord)**. Not committed.
+- Status: **Proposed — gated on P3 (transport)**. P4 (Discord) passed 2026-12-15, see `docs/prototypes/P4.md`. Not committed.
 - Date: 2026-12-15
 - Requirements: FR-14, FR-15, FR-08, FR-01
 

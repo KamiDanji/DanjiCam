@@ -10,7 +10,7 @@ _Last updated: 2026-12-15_
 | PRD (`docs/PRD.md`) | v0.1. All open questions resolved 2026-12-15 (proposed defaults approved; Q-12 = GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | v0.2: compose thread split from output after PR #1 review |
 | Technology evaluation | Draft v0.1 |
-| Risks and prototypes | Draft v0.1 (P1–P8 defined, none started) |
+| Risks and prototypes | Draft v0.1. **P4 passed** (Discord streams the MF virtual camera; `docs/prototypes/P4.md`). P1–P3, P5–P8 not started |
 | Dependency and licensing assessment | Draft v0.1 |
 | ADRs 0001–0014 | 0001–0003 and 0008–0014 Accepted. 0004–0007 Proposed, gated on prototypes |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
@@ -44,7 +44,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). Next: prototypes P4+P3 (virtual camera and Discord), then P1 (Brio modes).
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4 passed (2026-12-15). Next: P3 (transport, 30-minute 1080p60 run, protocol header, negotiated-format reporting), then P1 (Brio modes).
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.
