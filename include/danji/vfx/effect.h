@@ -41,7 +41,7 @@ struct Anchor {
 
 // Everything an effect may read during render. Valid only for the duration of render().
 struct EffectRenderContext {
-    ID3D11DeviceContext4*           context = nullptr;   // render thread only
+    ID3D11DeviceContext3*           context = nullptr;   // compose thread's DEFERRED context
     const gpu::GpuFrame*            camera = nullptr;    // current camera frame (read-only)
     ID3D11ShaderResourceView*       sceneBelow = nullptr; // composite of layers below this one
     ID3D11RenderTargetView*         target = nullptr;     // this layer's output (RGBA16F premultiplied)
@@ -54,6 +54,8 @@ struct EffectRenderContext {
 
 // Rules (enforced in review): no CPU readbacks, no blocking, no resource
 // creation inside render(), no references kept to context data after return.
+// ctx.context is a deferred context: Map only dynamic resources with
+// WRITE_DISCARD/NO_OVERWRITE; no queries, fences or Flush.
 class IEffect {
 public:
     virtual ~IEffect() = default;
@@ -68,7 +70,7 @@ public:
 using EffectFactory = std::function<std::unique_ptr<IEffect>()>;
 
 // One layer in the stack. LayerStack is an immutable value snapshot handed to
-// the render thread each frame (UI edits produce a new snapshot).
+// the compose thread each frame (UI edits produce a new snapshot).
 struct Layer {
     std::string id;
     std::string effectType;

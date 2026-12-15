@@ -88,7 +88,7 @@ The original M0 documentation and interface headers were written in `C:\Dev\Danj
 
 ```powershell
 cd C:\Dev\DanjiCam
-git clean -n                    # review the list: it must contain only the M0 files
+git clean -n -d                 # preview with the SAME flags as the delete: only M0 files may be listed
 git clean -f -d                 # remove the untracked copies (they now live in history)
 git pull --ff-only origin develop
 ```

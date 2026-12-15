@@ -28,8 +28,9 @@ struct OutputFrameInfo {
 };
 
 // The single owner of the Clean/Processed selection (ADR-0010).
-// setSource/source are wait-free and callable from any thread (hotkey, UI, tray).
-// The render thread samples the selection once per output tick.
+// setSource/source/toggle are lock-free (static_assert below) and callable from any
+// thread (hotkey, UI, tray).
+// The output thread samples the selection once per output tick.
 class OutputRouter {
 public:
     void setSource(OutputSource s) noexcept { source_.store(s, std::memory_order_release); }
@@ -47,7 +48,7 @@ private:
 static_assert(std::atomic<OutputSource>::is_always_lock_free);
 
 // A destination for finished output frames (virtual camera, preview, test capture).
-// push() is called on the render thread and MUST NOT block beyond a bounded copy/signal.
+// push() is called on the output thread and MUST NOT block beyond a bounded copy/signal.
 class IVideoSink {
 public:
     virtual ~IVideoSink() = default;

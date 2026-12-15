@@ -85,7 +85,7 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 
 ### 4.2 GPU (`danji::gpu`)
 - Responsibility: one D3D11 device (feature level 11_1, `ID3D11Device5` for fences), texture pooling, shader loading, common GPU passes (format conversion, scaling).
-- Owns: the device, the immediate context (used only on the render thread), `TexturePool`, compiled shader cache.
+- Owns: the device, the immediate context (used only on the output thread), the compose thread's deferred context, `TexturePool`, compiled shader cache.
 - Device creation follows the adapter preference (the adapter the Brio decodes on, else the high-performance adapter). WARP is available for tests and CI.
 - Failure: on `DXGI_ERROR_DEVICE_REMOVED` it raises a `DeviceLost` event. The Pipeline then recreates the device and all GPU resources (§10).
 
@@ -115,7 +115,7 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 
 ### 4.6 VFX (`danji::vfx`) — FR-11, FR-13. Owner: Antigravity.
 - Responsibility: effect implementations, the parameter schema, the asset library and the layer stack model.
-- Interface: `IEffect` (prepare once, render per frame into a target with access to tracking, time and params) and `EffectFactory` registration. `LayerStack` is a value type snapshotted per frame (copy-on-write) so the UI can edit while the render thread reads.
+- Interface: `IEffect` (prepare once, render per frame into a target with access to tracking, time and params) and `EffectFactory` registration. `LayerStack` is a value type snapshotted per frame (copy-on-write) so the UI can edit while the compose thread reads.
 - Assets: decoded with WIC (images) into pooled GPU textures. Imports are validated (size limits, format whitelist).
 - Effects may not: read back to the CPU, block, create device-wide state, or keep references to frames after `render` returns.
 
@@ -124,7 +124,8 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 - Steps: camera → [disappearance fill using matte and plate] → layers in order (each effect renders and blends) → output-space conversion.
 - Interface: `Compositor::compose(const CompositorInput&) -> Result<GpuFramePtr>`.
 - Owns: the background plate, the disappearance state machine (§8), intermediate render targets (pooled).
-- Failure: any error returns `Error`. The output router treats a missing Processed frame per policy (§7.4). The compositor never blocks the router.
+- Thread: the compose thread only (§5), recording into the deferred context. It is never called from the output thread. `requestDisappear`, `requestReappear` and `presence` are thread-safe. Every other call is marshalled to the compose thread by the Pipeline.
+- Failure: any error or exception returns `Error`. A stall simply produces no package. The output thread treats a missing or failed Processed frame per policy (§7.4). The compositor cannot block the router because the router never waits for it.
 
 ### 4.8 Output (`danji::output`) — FR-08, FR-14, FR-20
 - Responsibility: select Clean or Processed (§7), convert to the sink format (NV12 1080p), pace at 60 Hz, and fan out to sinks (virtual camera, preview).
@@ -157,17 +158,20 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 ```mermaid
 sequenceDiagram
     participant Cap as Capture thread (MF)
-    participant Q as BoundedQueue(2, drop-oldest)
     participant Trk as Tracking thread(s)
-    participant R as Render thread (60 Hz clock)
+    participant C as Compose thread
+    participant O as Output thread (60 Hz clock)
     participant Out as Sinks (vcam, preview)
-    Cap->>Q: GpuFramePtr {id, t_capture}
-    Q->>R: latest frame
-    R->>Trk: submit(frame) (latest-wins)
-    Trk-->>R: LatestValue<TrackingResult>
-    R->>R: Clean = convert(frame)
-    R->>R: Processed = compose(frame, tracking@t_out) [skipped when Clean selected]
-    R->>Out: route(selected) → NV12 → push
+    Cap->>O: LatestValue<GpuFramePtr> {id, t_capture}
+    Cap->>C: (same LatestValue)
+    Cap->>Trk: submit(frame) (latest-wins)
+    Trk-->>C: LatestValue<TrackingResult>
+    O-->>C: tick event (next t_out)
+    C->>C: record compose(frame, tracking@t_out) on deferred context [idle while Clean selected]
+    C-->>O: LatestValue<ProcessedPackage> {command list, target, t_out}
+    O->>O: Clean = convert(frame) on immediate context
+    O->>O: execute fresh Processed command list, if any
+    O->>Out: route(selected, fault policy §7.4) → NV12 → push
 ```
 
 | Thread | MMCSS task | Work | Blocking allowed |
@@ -176,12 +180,15 @@ sequenceDiagram
 | Hotkey | none | `RegisterHotKey` message loop → `OutputRouter::setSource` | no |
 | Capture | "Capture" | MF callbacks, MJPEG decode handoff, upload/convert submit | no |
 | Tracking (1..n) | "Capture" (lower priority) | Inference | waits on inference only |
-| Render / Output | "Playback" | Composition, routing, conversion, sink push | waits on the 60 Hz waitable timer only |
+| Compose | "Playback" (lower priority than Output) | Records composition and effects into its own deferred context | waits on the output tick event only |
+| Output | "Playback" | Clean conversion, executing Processed command lists, routing, NV12 conversion, sink push | waits on the 60 Hz waitable timer only. **Never waits on the compose thread.** |
 
-- **Clock:** the render thread is driven by a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) at the output rate. It is **not** driven by camera arrival. When no new camera frame has arrived (2160p30 mode, or a camera hiccup), the latest frame is reused and effects still advance with output time.
+- **Why compose has its own thread:** if composition ran on the output thread, a compositor or effect that stalls, deadlocks or loops on the CPU would also stop Clean output, and the emergency toggle (EM-02) could not take effect. With the split, the output thread only ever *consumes* finished Processed packages and never calls into the compositor or effects.
+- **Clock:** the output thread is driven by a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) at the output rate. It is **not** driven by camera arrival. When no new camera frame has arrived (2160p30 mode, or a camera hiccup), the latest frame is reused and effects still advance with output time.
 - **Timestamps:** every frame carries `t_capture`, the MF sample time mapped to the `steady_clock` (QPC) domain, and every output sample carries `t_out`. Tracking results carry their source `t_capture`. The compositor extrapolates landmarks from `t_capture` to `t_out` to hide inference latency. Nothing uses wall-clock time.
-- **Queues:** all inter-thread frame queues are bounded (capacity ≤ 3) with drop-oldest. Tracking and control use single-slot `LatestValue`. No queue grows without bound, and back-pressure never reaches the capture driver.
-- **GPU sync:** one device, one immediate context, owned by the render thread. Capture uploads use a deferred-free path (the MF D3D11-aware source reader writes into textures on the same device through `IMFDXGIDeviceManager`) and are synchronized with an `ID3D11Fence`.
+- **Queues:** all inter-thread frame queues are bounded (capacity ≤ 3) with drop-oldest. The latest camera frame, tracking results and Processed packages use single-slot `LatestValue` (latest-wins). No queue grows without bound, and back-pressure never reaches the capture driver.
+- **GPU sync:** one device. The immediate context is owned by the output thread. The compose thread records into its own deferred context (`ID3D11DeviceContext3`), finishes a command list per frame and publishes it with its target texture. The output thread executes the command list on the immediate context before converting the target. Capture uploads use a deferred-free path (the MF D3D11-aware source reader writes into textures on the same device through `IMFDXGIDeviceManager`) and are synchronized with an `ID3D11Fence`.
+- **Isolation limits:** the split isolates *CPU-side* faults (stalls, exceptions, deadlocks) in composition and effects. GPU work still shares one device queue, so a pathologically slow effect shader delays Clean as well. That case is handled by per-stage GPU timing (governor, §9.4) and the fault policy (§7.4). Deferred-context driver overhead and GPU-side behaviour are measured in prototype P2.
 
 ## 6. GPU resource management
 
@@ -213,9 +220,9 @@ flowchart LR
     CAP[Capture] --> F[Camera frame<br/>GpuFramePtr]
     F --> CLEAN[Clean path:<br/>color convert + scale only]
     F --> TRK[Tracking]
-    F --> COMP[Compositor<br/>VFX layers + disappearance]
+    F --> COMP[Compositor<br/>VFX layers + disappearance<br/>compose thread]
     TRK --> COMP
-    CLEAN --> ROUTER{OutputRouter<br/>atomic OutputSource}
+    CLEAN --> ROUTER{OutputRouter<br/>atomic OutputSource<br/>output thread}
     COMP --> ROUTER
     ROUTER --> NV12[NV12 convert] --> VCAM[Virtual camera sink]
     ROUTER --> PREV[Preview sink]
@@ -225,10 +232,10 @@ flowchart LR
 
 ### 7.2 Invariants
 1. **Capture never stops** because of an output source change (EM-02). The router has no reference to the camera source.
-2. **The Clean path does not depend on the compositor, VFX, tracking or gesture.** It uses only `gpu::ColorConverter`. A fault in any of those subsystems cannot block Clean output.
-3. **Bypass:** while `OutputSource::Clean` is selected, the render thread does **not** call `Compositor::compose` (EM-02 "bypass"). Tracking and gesture recognition keep running, so (a) switching back to Processed is instant with warm state, and (b) the disappearance state machine keeps its state.
+2. **The Clean path does not depend on the compositor, VFX, tracking or gesture.** It uses only `gpu::ColorConverter` and runs entirely on the output thread, which never waits on the compose thread (§5). A stall, deadlock or exception in any of those subsystems cannot block Clean output.
+3. **Bypass:** while `OutputSource::Clean` is selected, the compose thread does **not** call `Compositor::compose` (EM-02 "bypass"), and the output thread ignores any Processed package still in flight. Tracking and gesture recognition keep running, so (a) switching back to Processed is instant with warm state, and (b) the disappearance state machine keeps its state.
 4. **Independence from disappearance (EM-04):** `OutputSource` and `PresenceState` are separate variables owned by different components (`OutputRouter` and `Compositor`). No code path writes one in response to the other. Clean output always shows the real camera, including the user, even when Processed is in the Disappeared state. That is the purpose of the emergency toggle.
-5. **Latency:** the hotkey thread sets an `std::atomic<OutputSource>`. The render thread reads it once per output tick, so the switch takes effect on the next output frame (≤ 16.7 ms at 60 Hz after the app receives `WM_HOTKEY`).
+5. **Latency:** the hotkey thread sets an `std::atomic<OutputSource>`. The output thread reads it once per output tick, so the switch takes effect on the next output frame (≤ 16.7 ms at 60 Hz after the app receives `WM_HOTKEY`).
 6. **Visibility:** the router publishes the effective source in each output frame's metadata. The UI shows it, and logs record it.
 
 ### 7.3 Inputs
@@ -239,10 +246,13 @@ flowchart LR
 | Gesture | **Not mappable by default** (Q-05) | |
 | Tray menu | Yes | Works when the main window is hidden. |
 
-### 7.4 Fault policy (pending Q-05)
-If the compositor fails or misses its deadline (no Processed frame within 1 output interval):
-- Proposed: emit Clean for that tick (`effective = Clean`, `requested = Processed`) and show "Processed degraded" in the UI. After N consecutive failures, latch to Clean until the user acts.
-- This is *automatic fallback*, which differs from the user's emergency toggle. It is reported separately so the two are never confused.
+### 7.4 Fault policy (Q-05 default, approved 2026-12-15)
+At each output tick with `requested = Processed`, the output thread checks for a Processed package published since the previous tick:
+- **Fresh package:** execute and emit it.
+- **No fresh package (missed deadline):** repeat the last emitted Processed frame for at most 2 consecutive ticks, which hides single-frame jitter without flicker. From the 3rd consecutive miss, emit Clean (`effective = Clean`) and show "Processed degraded" in the UI.
+- **Package reports an error:** emit Clean for that tick.
+- **Latch:** after 30 consecutive non-Processed ticks (0.5 s), stay on Clean until the user re-selects Processed.
+- This is *automatic fallback*, which differs from the user's emergency toggle. It changes only `effective`, never `requested` or the router's selection, and it is reported separately so the two are never confused.
 
 ### 7.5 Tests (required in M3/M4)
 - Unit: router selection, hotkey → atomic latency, disappearance state unchanged across toggles.
@@ -275,7 +285,7 @@ The output path never presents to a display. It renders offscreen and passes fra
 ### 9.3 Scheduling and priority
 | Mechanism | Use |
 |---|---|
-| MMCSS (`AvSetMmThreadCharacteristicsW` "Capture"/"Playback") | Capture and render threads get timely CPU scheduling under load. |
+| MMCSS (`AvSetMmThreadCharacteristicsW` "Capture"/"Playback") | Capture, compose and output threads get timely CPU scheduling under load. |
 | Power throttling opt-out (`SetProcessInformation(ProcessPowerThrottling)`, disable EcoQoS for the engine) | Stops Windows 11 from putting a background-window process on efficiency cores or timer throttling. |
 | `IDXGIDevice::SetGPUThreadPriority` | Modest GPU priority raise (values > 0 may need privileges; measured in P8). |
 | High-resolution waitable timer | 60 Hz pacing without `timeBeginPeriod` side effects. |

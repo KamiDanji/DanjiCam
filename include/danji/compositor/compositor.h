@@ -22,17 +22,22 @@ struct CompositorInput {
     Timestamp                                       outputTime{};
 };
 
-// Render-thread only. Owned by app::Pipeline.
+// Threading (ARCHITECTURE §5): compose-thread only, recording into the compose
+// thread's deferred context, EXCEPT requestDisappear/requestReappear/presence,
+// which are thread-safe. Never called from the output thread. Owned by app::Pipeline.
 class Compositor {
 public:
     virtual ~Compositor() = default;
 
-    // Produces the Processed frame (RGBA16F, output resolution). Never blocks on
-    // tracking. On error the router applies the fault policy (ARCHITECTURE §7.4).
+    // Records the Processed frame (RGBA16F, output resolution) into the deferred
+    // context; the Pipeline finishes the command list and publishes it with the
+    // returned frame. Never blocks on tracking. On error the output thread applies
+    // the fault policy (ARCHITECTURE §7.4).
     [[nodiscard]] virtual Result<gpu::GpuFramePtr> compose(const CompositorInput& input) = 0;
 
-    virtual void requestDisappear() = 0;
-    virtual void requestReappear() = 0;
+    // Thread-safe: latch a request that the next compose() applies.
+    virtual void requestDisappear() noexcept = 0;
+    virtual void requestReappear() noexcept = 0;
     [[nodiscard]] virtual PresenceState presence() const noexcept = 0;  // thread-safe
 
     // Background plate for disappearance: capture now from the current camera frame

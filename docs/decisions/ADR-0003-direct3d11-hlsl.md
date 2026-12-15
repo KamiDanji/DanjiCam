@@ -10,7 +10,7 @@ The GPU API must interoperate with Media Foundation capture (D3D11 device manage
 - Direct3D 11, feature level 11_1, requiring `ID3D11Device5` (shared fences).
 - HLSL Shader Model 5.0, compiled offline with FXC at build time for built-in shaders and with `D3DCompile` at runtime only for development hot reload.
 - Working color format: RGBA16F linear (confirmed in P2), output NV12 BT.709.
-- One immediate context, owned by the render thread.
+- One immediate context, owned by the output thread. Composition is recorded on a deferred context on the compose thread and executed by the output thread (ADR-0012).
 
 ## Alternatives
 - *D3D12*: better scheduling and native DirectML interop, but much higher complexity, and MF and Qt would need interop layers. Revisit if P5 selects the DirectML EP and D3D11↔D3D12 sharing proves too costly.

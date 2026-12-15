@@ -29,7 +29,9 @@ public:
     // Thread-safe.
     virtual void submit(gpu::GpuFramePtr frame) = 0;
 
-    // Most recent completed result, or nullptr before the first. Thread-safe, wait-free.
+    // Most recent completed result, or nullptr before the first. Thread-safe.
+    // Never waits for inference: contends only on an O(1) pointer-copy lock
+    // (LatestValue, docs/api/core.md).
     [[nodiscard]] virtual std::shared_ptr<const TrackingResult> latest() const = 0;
 
     // Applied before the next inference. Thread-safe.

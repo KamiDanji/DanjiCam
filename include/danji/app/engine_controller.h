@@ -37,6 +37,14 @@ public:
     [[nodiscard]] virtual std::vector<capture::CameraDeviceInfo> cameras() const = 0;
     virtual Result<void> selectCamera(const std::wstring& symbolicLink) = 0;
     virtual Result<void> setCameraMode(const capture::CameraMode& mode) = 0;
+    // Modes offered by the selected camera; empty when no camera is selected.
+    [[nodiscard]] virtual std::vector<capture::CameraMode> cameraModes() const = 0;
+    // Camera controls (FR-06): nullopt range = unsupported by the selected camera.
+    // Locking exposure/white balance = set *Auto to 0, then set the value.
+    [[nodiscard]] virtual std::optional<capture::ControlRange> cameraControlRange(
+        capture::CameraControl control) const = 0;
+    [[nodiscard]] virtual Result<std::int32_t> cameraControl(capture::CameraControl control) const = 0;
+    virtual Result<void> setCameraControl(capture::CameraControl control, std::int32_t value) = 0;
 
     virtual void setOutputSource(output::OutputSource source) = 0;  // emergency toggle path
     virtual void setLayerStack(vfx::LayerStack stack) = 0;
