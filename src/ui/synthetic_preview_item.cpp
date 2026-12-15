@@ -15,8 +15,13 @@
 namespace danji::ui {
 namespace {
 
-constexpr int kPreviewWidth  = 960;
-constexpr int kPreviewHeight = 540;
+constexpr int kPreviewWidth  = 640;
+constexpr int kPreviewHeight = 360;
+#ifdef NDEBUG
+constexpr int kSyntheticTickMs = 16;  // 60 Hz in Release
+#else
+constexpr int kSyntheticTickMs = 33;  // ~30 Hz in Debug to keep GUI thread snappy
+#endif
 
 float hashFloat(std::uint32_t v) noexcept {
     std::uint32_t state = v * 747796405U + 2891336453U;
@@ -97,13 +102,32 @@ SyntheticPreviewItem::SyntheticPreviewItem(QQuickItem* parent)
 
     clock_.start();
     fpsTimer_.start();
-    tickTimer_.setInterval(16);  // ~60 Hz synthetic camera clock
+    tickTimer_.setInterval(kSyntheticTickMs);
     connect(&tickTimer_, &QTimer::timeout, this, &SyntheticPreviewItem::onTick);
-    tickTimer_.start();
 
     // Seed an initial gentle cluster so the very first frame looks alive.
     spawnBurst(26);
     renderSyntheticFrame();
+    syncTimerState();
+}
+
+void SyntheticPreviewItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged || change == ItemSceneChange) {
+        syncTimerState();
+    }
+}
+
+void SyntheticPreviewItem::syncTimerState() {
+    const bool shouldRun = isVisible() && window() != nullptr;
+    if (shouldRun && !tickTimer_.isActive()) {
+        clock_.restart();
+        fpsTimer_.restart();
+        framesInWindow_ = 0;
+        tickTimer_.start();
+    } else if (!shouldRun && tickTimer_.isActive()) {
+        tickTimer_.stop();
+    }
 }
 
 QObject* SyntheticPreviewItem::viewModel() const {
@@ -146,6 +170,11 @@ void SyntheticPreviewItem::spawnBurst(int count) {
 }
 
 void SyntheticPreviewItem::onTick() {
+    if (!isVisible() || window() == nullptr) {
+        tickTimer_.stop();
+        return;
+    }
+
     const qint64 elapsedMs = clock_.restart();
     const float  dt = std::clamp(static_cast<float>(elapsedMs) / 1000.f, 0.004f, 0.05f);
     elapsedSec_ += dt;

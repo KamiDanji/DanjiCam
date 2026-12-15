@@ -30,8 +30,10 @@ signals:
 
 protected:
     QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
+    void     itemChange(ItemChange change, const ItemChangeData& value) override;
 
 private:
+    void syncTimerState();
     struct PreviewHeart {
         float x = 0.5f;
         float y = 0.6f;

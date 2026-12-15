@@ -35,8 +35,10 @@ signals:
 
 protected:
     QQuickRhiItemRenderer* createRenderer() override;
+    void                   itemChange(ItemChange change, const ItemChangeData& value) override;
 
 private:
+    void syncPolling();
     StudioViewModel* viewModel_ = nullptr;
     QTimer           standbyPollTimer_;
     bool             active_ = false;
