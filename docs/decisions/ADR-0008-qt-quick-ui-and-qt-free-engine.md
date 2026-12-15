@@ -1,5 +1,5 @@
 # ADR-0008: Qt 6 Quick UI on D3D11 RHI; engine libraries are Qt-free
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-03, FR-13, FR-01
 

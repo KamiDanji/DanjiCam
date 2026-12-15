@@ -1,5 +1,5 @@
 # ADR-0014: Error handling with std::expected at subsystem boundaries
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 
 ## Decision

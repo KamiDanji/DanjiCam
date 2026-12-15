@@ -1,5 +1,5 @@
 # ADR-0003: Direct3D 11 + HLSL (SM 5.0) as the GPU API
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-05, FR-03, FR-08, FR-11
 

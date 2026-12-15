@@ -1,5 +1,5 @@
 # ADR-0011: No injection or hooks; RegisterHotKey for global shortcuts
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-17, FR-18, FR-19, EM-03
 

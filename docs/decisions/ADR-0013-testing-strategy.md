@@ -1,5 +1,5 @@
 # ADR-0013: GoogleTest + WARP-based GPU tests
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 
 ## Decision

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Proposed, awaiting owner approval** |
+| Status | **Approved 2026-12-15** (owner approved the plan as proposed, including §5 items 2–4) |
 | Date | 2026-12-15 |
 | Scope rule | M0 delivers a compiling, tested skeleton. It does **not** implement capture, tracking, VFX or the virtual camera, and it does not commit to an ML or virtual camera implementation. |
 

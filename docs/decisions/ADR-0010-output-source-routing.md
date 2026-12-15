@@ -1,5 +1,5 @@
 # ADR-0010: Clean/Processed selection in the OutputRouter
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-20, EM-01, EM-02, EM-03, EM-04
 

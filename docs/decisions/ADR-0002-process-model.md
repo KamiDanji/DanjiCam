@@ -1,5 +1,5 @@
 # ADR-0002: Process model
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-01, FR-05, FR-14
 

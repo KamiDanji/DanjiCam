@@ -1,5 +1,5 @@
 # ADR-0009: vcpkg manifest mode + official Qt binaries
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-04
 

@@ -1,5 +1,5 @@
 # ADR-0006: ONNX Runtime as the inference API; execution provider deferred
-- Status: **Proposed — gated on P5 and Q-01**. Not committed.
+- Status: **Proposed — gated on P5** (Q-01 resolved: NVIDIA RTX first). Not committed.
 - Date: 2026-12-15
 - Requirements: FR-09, FR-16, FR-17, FR-05
 

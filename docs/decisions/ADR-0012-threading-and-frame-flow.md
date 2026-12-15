@@ -1,5 +1,5 @@
 # ADR-0012: Threading, bounded queues, and an output-clock-driven render loop
-- Status: Proposed
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 - Requirements: FR-07, FR-08, FR-17; principles (bounded queues, monotonic timestamps)
 

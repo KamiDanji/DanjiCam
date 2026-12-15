@@ -206,7 +206,9 @@ All acceptance criteria below are **Proposed** and need approval.
 
 ## 7. Open questions (require owner decision)
 
-| ID | Question | Why it matters | Proposed default (needs approval) |
+**Resolution 2026-12-15:** the owner approved every proposed default below (Q-01..Q-11). Q-12 is resolved as GitHub. The defaults are now binding requirements. Changing one needs an owner decision and an update here.
+
+| ID | Question | Why it matters | Decision (approved default) |
 |---|---|---|---|
 | Q-01 | Must non-NVIDIA GPUs (AMD, Intel) be supported, or is NVIDIA RTX the only target? | Decides the ML execution provider (CUDA/TensorRT vs DirectML/Windows ML) and the minimum spec. | Support NVIDIA RTX 20-series or newer first. Keep a vendor-neutral path designed in but not shipped in v1. |
 | Q-02 | Is Windows 11 as the minimum OS acceptable? | The native virtual camera API does not exist on Windows 10. | Windows 11 22H2+. |
