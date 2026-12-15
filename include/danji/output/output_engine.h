@@ -28,6 +28,9 @@ struct OutputStats {
     std::uint64_t cameraFrames = 0;    // camera frames uploaded
     bool          cameraAvailable = false;
     OutputSource  effectiveSource = OutputSource::Processed;
+    // GPU textures created so far (Clean frames, upload texture, unavailable frame).
+    // Flat in steady state: textures are created only on start and on a camera size change.
+    std::uint64_t texturesCreated = 0;
 };
 
 // Owns the output thread, the only user of the device's immediate context

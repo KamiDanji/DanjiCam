@@ -1,8 +1,8 @@
 # Danji Cam — Development Status
 
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
-## Current milestone: M1, camera capture and preview (started 2026-12-15, plan: `docs/M1_PLAN.md`)
+## Current milestone: M2, tracking (plan proposed: `docs/M2_PLAN.md`). M1 complete 2026-12-16 (`docs/M1_PLAN.md`, Results)
 
 | Item | Status |
 |---|---|
@@ -36,15 +36,15 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | # | Milestone | Status |
 |---|---|---|
 | M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
-| M1 | Camera capture and preview | In progress: M1.1 capture (PR #25, merged), M1.2 output thread, Clean path and preview sink (PR #26), M1.3 real EngineController (PR): the Studio shows the live Brio at 1080p60 |
-| M2 | Tracking integration | Not started (needs P5, P6) |
+| M1 | Camera capture and preview | **Done** 2026-12-16. PRs #24–#29 and #32. The Studio shows the live Brio at 1080p60 and 4K30; output 60.0 fps with 0 late ticks; replug recovery and steady-state zero allocations verified |
+| M2 | Tracking integration | Plan proposed (`docs/M2_PLAN.md`), awaiting owner approval |
 | M3 | VFX integration | Not started (Antigravity) |
 | M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 accepted) |
 | M5 | Studio UI | Not started (Antigravity) |
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). P5b passed. P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing. #22 contract half in PR #24. M1.1 (capture, PR #25) and M1.2 (output engine, ColorConverter, PreviewSink, PR #26) implemented. M1.3: `app::createEngine` drives the Studio; `PreferFrameRate` runs its own gain loop. Still to verify on hardware: unplug/replug and 2160p30. Hardware tests skip with a "camera busy" message while another app holds the Brio in a different mode.
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3, P1 and P2 passed; P5 measured; ADR-0004, 0005 and 0006 accepted (2026-12-15). P5b passed. P6 (model bake-off) waits for the owner's recorded Brio clips; set A is favoured on licensing. #22 contract half in PR #24. M1.1 (capture, PR #25) and M1.2 (output engine, ColorConverter, PreviewSink, PR #26) implemented. M1.3: `app::createEngine` drives the Studio; `PreferFrameRate` runs its own gain loop. M1 hardware checks passed 2026-12-16. Hardware tests skip with a "camera busy" message while another app holds the Brio in a different mode.
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.

@@ -1,0 +1,70 @@
+# M2 — Tracking and gestures (plan, proposed 2026-12-16)
+
+Goal: the engine tracks one person's body, face, expressions, hands and silhouette from
+the live Brio at 30 Hz, entirely on the GPU, without disturbing the 60 fps output. Mapped
+gestures fire actions. The Studio can show what is tracked. This covers FR-09 and FR-10
+(engine side), and the segmentation FR-12 needs. Inputs: ADR-0006 (Windows ML; TensorRT-RTX,
+DirectML fallback), P5/P5b (latency and D3D11 → EP interop) and ADR-0007 (models, gated on P6).
+
+## Scope
+| Step | Module | Content | PR |
+|---|---|---|---|
+| M2.1 | `src/tracking` (private) | **Inference runtime.** Windows ML SDK 2.6.93 pinned by SHA-256 (as in P5b), linked only by `src/tracking`, with its DLLs deployed next to the exe. A backend adapter: TensorRT-RTX from the catalog (ensured asynchronously), then DirectML, with CPU for tests; `disable_cpu_ep_fallback`; TensorRT cache in `%LOCALAPPDATA%\DanjiCam\trt-cache`. The P5b interop made production-ready: a shared `R32_FLOAT` NHWC texture plus a shared fence, then one GPU copy (CUDA driver API for TensorRT-RTX, `CopyTextureRegion` for DirectML). Models load on a background thread; the output never waits. | 1 |
+| M2.2 | `tools/models`, `resources/models` | **Model pipeline.** Scripts that download the MediaPipe models, convert them (tf2onnx), check parity against TFLite, patch the Resize mode and write `models.json` (name, input, SHA-256, licence). Distribution: see decision 1. | 1 |
+| M2.3 | `src/tracking` | **Pre- and post-processing.** HLSL compute shaders: ROI affine (crop, rotate, scale), normalize and write NHWC. C++ decoders: BlazeFace anchors and NMS; face mesh (478) and head pose; blendshapes to `Expression`; palm detector and hand landmarks to `Hand` (21) with handedness; pose landmarks to `BodyPose` (33, the same layout as `BodyJoint`); the segmentation matte as an R8 `GpuFrame` that stays on the GPU. One-Euro smoothing. Tests on recorded tensors (CPU EP). | 2 |
+| M2.4 | `src/tracking`, `src/output`, `src/app` | **`TrackingEngine` and the pipeline.** A latest-wins tracking thread with a scheduler: per-model rates; ROIs from the previous result; detectors only when a part is lost; a `degraded` flag on errors. Preprocessing is dispatched by the output thread (decision 3). `EngineStatus` gains tracking state: EP, rate, latency. | 2 |
+| M2.5 | `src/gesture`, `src/app` | **Gestures.** A rule-based recognizer with hysteresis and minimum hold times. Static gestures: open palm, fist, peace, thumbs up, point, pinch. Dynamic: wave, swipe left/right. `GestureMapper` with cooldowns. `availableGestures()`, and mappings applied by the engine. Actions that need the compositor (`Disappear`, layer actions) are routed to the app and logged until M3. Tests replay recorded `TrackingResult` JSON fixtures. | 2 |
+| M2.6 | `include/danji/app`, Antigravity | **Tracking in the Studio.** `EngineController` gains a read-only tracking snapshot (landmarks, face box, hands, gesture events) for a debug overlay, coordinated with Antigravity through an issue. Antigravity draws the overlay and the gesture-mapping UI. | 1 + UI |
+| M2.7 | `docs`, owner | **P6 on Brio clips.** The owner records the clips (deferred until now): lighting, fast motion, occlusion, chair posture. They are measured with the engine itself. ADR-0007 is accepted, FR-09's accuracy and latency thresholds are set, and segmentation stability is checked for FR-12. | 1 |
+
+Not in M2: the compositor, effects anchored to tracking, disappearance rendering (M3);
+the governor's quality adaptation (M5); multi-person tracking (Q-06: one subject).
+
+## Decisions for the owner
+1. **How the models reach the build.** Converted ONNX files total roughly 20–30 MB. Converting needs a Python/TensorFlow environment that a normal build should not depend on.
+   - **(Recommended)** Attach the converted models to a GitHub release, pinned by SHA-256, and have CMake fetch them like the Windows ML SDK. The repo stays small, builds are reproducible, and `tools/models` documents how they were made.
+   - Git LFS in the repo. Simple, but LFS quotas apply and every clone pays for it.
+   - Local conversion only. Each machine has to set up the Python environment.
+2. **Build on model set A before P6.** P6 needs your recorded clips. Set A (MediaPipe models, Apache-2.0) is already favoured on licensing: RTMW's weights have no stated licence. P5 measured set A at 4.1 ms per tracking frame on TensorRT-RTX, about 2 ms per output frame at 30 Hz. **(Recommended)** Build M2 on set A now, behind adapters that map into the canonical types so a change stays local, and run P6 on your clips before M2 closes.
+
+## Decision 3 (engineering): preprocessing runs on the output thread
+ADR-0012 gives the D3D11 immediate context to the output thread, and the camera frame is
+uploaded there (M1). Preprocessing a ROI into the NHWC tensor is one small compute dispatch
+(P5b: well under 0.1 ms). So:
+- When a new camera frame is uploaded, the output thread reads the ROIs that tracking last
+  requested (`LatestValue`), dispatches the preprocessing into the shared tensor textures and
+  signals the shared fence. That is cheap, and the frame is already on the GPU.
+- The tracking thread waits on that fence on the EP's own queue (CUDA stream or DirectML's
+  D3D12 queue), runs inference and decodes on the CPU. The camera image is never read back.
+- The segmentation matte comes back as a GPU texture for M3.
+- This alternative was rejected: a deferred context on the tracking thread, executed by the
+  output thread. It adds a command-list hop per model and makes the tracking rate depend on
+  output ticks anyway.
+
+ARCHITECTURE §4.4 and §5 are updated in M2.4.
+
+## Risks
+- **The pose detector failed to convert** with tf2onnx (P5). Plan: try onnx2tf or a fixed
+  tf2onnx. Fallback: seed the body ROI from the segmentation matte's bounding box, since the
+  segmenter runs on the full frame anyway.
+- **Hand landmarks on DirectML** need a 256-byte-aligned row pitch (P5b: a width of 224 fails).
+  Pad the tensor texture's width, or use the readback path for that model on DirectML only.
+- **Budget under games (R-05):** the per-model rates and ROI cascades are in M2.4; the governor
+  is in M5.
+- **TensorRT-RTX cold start** (about 20 s for the first build of the full set): tracking starts
+  degraded and switches on when ready. The Studio shows the state.
+
+## Exit criteria
+- The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late
+  ticks while tracking runs.
+- Tracking costs ≤ 6 ms of GPU time per output frame, amortized (P6 target), on TensorRT-RTX.
+  DirectML works with the network off.
+- Every `TrackingResult` carries the capture time of its source frame. Capture-to-result
+  latency is logged; target ≤ 50 ms p95 on TensorRT-RTX.
+- No CPU readback of camera images. Steady state: no texture creation and no per-frame heap
+  allocation on the output thread, as checked in M1.
+- Gestures are recognized from recorded fixtures with tests, and live with the debug overlay
+  (owner check).
+- ADR-0007 accepted after P6, and the FR-09 thresholds recorded.
+- Unit tests (decoders, smoothing, scheduler, recognizer), GPU tests (WARP/CPU EP with a tiny
+  test model) and hardware tests (TensorRT-RTX/DirectML, skipped without the GPU or models).

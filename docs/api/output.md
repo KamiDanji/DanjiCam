@@ -12,6 +12,7 @@
 
 ## OutputEngine (`output_engine.h`, M1)
 - Owns the output thread and is the only user of the device's immediate context (ADR-0012). The clock is a high-resolution waitable timer at `OutputFormat::rate`, with MMCSS "Playback". A tick that starts more than a period late counts in `lateTicks`, and the clock resynchronizes instead of bursting.
+- `OutputStats::texturesCreated` counts every GPU texture the engine has created: Clean frames, the upload texture and the unavailable frame. After warm-up it stays flat; it grows only on a camera size change. A test checks that, and that the output thread makes no heap allocations per frame.
 - `submitCameraFrame(CpuNv12FramePtr)`: any thread, latest wins, never blocks. Capture's frame callback calls it directly.
 - Each tick:
   1. If a new camera frame was submitted, upload it (`Map(WRITE_DISCARD)` into a dynamic NV12 texture), and convert it into a pooled `RGBA16F` frame at the output size (Fill: crop to cover; the camera's matrix and range are honoured). This is the **Clean** frame.
