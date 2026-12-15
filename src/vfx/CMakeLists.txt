@@ -60,6 +60,15 @@ danji_compile_hlsl(soft_bloom.hlsl         PSMain ps_5_0 kSoftBloomPs         so
 danji_compile_hlsl(custom_sprite.hlsl      VSMain vs_5_0 kCustomSpriteVs      custom_sprite_vs.h)
 danji_compile_hlsl(custom_sprite.hlsl      PSMain ps_5_0 kCustomSpritePs      custom_sprite_ps.h)
 
+danji_compile_hlsl(anime_blush.hlsl        VSMain vs_5_0 kAnimeBlushVs        anime_blush_vs.h)
+danji_compile_hlsl(anime_blush.hlsl        PSMain ps_5_0 kAnimeBlushPs        anime_blush_ps.h)
+
+danji_compile_hlsl(anime_rain.hlsl         VSMain vs_5_0 kAnimeRainVs         anime_rain_vs.h)
+danji_compile_hlsl(anime_rain.hlsl         PSMain ps_5_0 kAnimeRainPs         anime_rain_ps.h)
+
+danji_compile_hlsl(chromatic_glitch.hlsl   VSMain vs_5_0 kChromaticGlitchVs   chromatic_glitch_vs.h)
+danji_compile_hlsl(chromatic_glitch.hlsl   PSMain ps_5_0 kChromaticGlitchPs   chromatic_glitch_ps.h)
+
 set(VFX_SOURCES
     ${VFX_GENERATED_SHADER_HEADERS}
     asset_store.cpp
