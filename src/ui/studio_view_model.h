@@ -45,8 +45,14 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QString lastFaultText READ lastFaultText NOTIFY statusChanged)
 
     // Emergency hotkey status (EM-03, ADR-0011).
+    Q_PROPERTY(bool emergencyHotkeySupported READ emergencyHotkeySupported NOTIFY statusChanged)
     Q_PROPERTY(bool emergencyHotkeyRegistered READ emergencyHotkeyRegistered NOTIFY statusChanged)
+    Q_PROPERTY(bool emergencyHotkeyConflict READ emergencyHotkeyConflict NOTIFY statusChanged)
     Q_PROPERTY(QString emergencyHotkeyDisplay READ emergencyHotkeyDisplay NOTIFY statusChanged)
+
+    // Frame-rate-preserving exposure control (P1 R-03b, CameraControl::PreferFrameRate).
+    Q_PROPERTY(bool preferFrameRateSupported READ preferFrameRateSupported NOTIFY statusChanged)
+    Q_PROPERTY(bool preferFrameRate READ preferFrameRate NOTIFY statusChanged)
 
     // Disappearance state (FR-12, independent of OutputSource).
     Q_PROPERTY(bool disappeared READ disappeared NOTIFY statusChanged)
@@ -109,8 +115,14 @@ public:
     [[nodiscard]] QString outputFaultState() const;
     [[nodiscard]] QString lastFaultText() const { return QString::fromStdString(status_.lastFault); }
 
+    [[nodiscard]] bool    emergencyHotkeySupported() const { return status_.emergencyHotkey.virtualKey != 0; }
     [[nodiscard]] bool    emergencyHotkeyRegistered() const { return status_.emergencyHotkeyRegistered; }
+    [[nodiscard]] bool    emergencyHotkeyConflict() const {
+        return status_.emergencyHotkey.virtualKey != 0 && !status_.emergencyHotkeyRegistered;
+    }
     [[nodiscard]] QString emergencyHotkeyDisplay() const;
+    [[nodiscard]] bool    preferFrameRateSupported() const;
+    [[nodiscard]] bool    preferFrameRate() const;
 
     [[nodiscard]] bool    disappeared() const { return status_.presence == compositor::PresenceState::Disappeared; }
     [[nodiscard]] QString presenceStateText() const;
@@ -175,7 +187,7 @@ public:
     Q_INVOKABLE void refreshCameras();
     Q_INVOKABLE void selectCameraMode(int modeIndex);
     Q_INVOKABLE void setCameraControl(const QString& controlName, int value);
-    Q_INVOKABLE void applyPrefer60FpsExposure();
+    Q_INVOKABLE void setPreferFrameRate(bool enabled);
     Q_INVOKABLE void setEmergencyHotkeyPreset(const QString& displayText, int modifiers, int virtualKey);
 
     Q_INVOKABLE bool addGestureMapping(const QString& gestureId, const QString& phase,

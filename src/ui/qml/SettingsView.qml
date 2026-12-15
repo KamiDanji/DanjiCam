@@ -158,31 +158,28 @@ Rectangle {
                         Text {
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Hardware Camera Controls (Lock Exposure/WB for 60 FPS & Plate Capture)")
+                            text: qsTr("Hardware Camera Controls (Prefer Frame Rate & Plate Exposure Lock)")
                             color: Theme.textPrimary
                             font.pixelSize: 13
                             font.bold: true
                         }
-                        Rectangle {
+                        Row {
+                            visible: root.viewModel.preferFrameRateSupported
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            height: 26
-                            width: fpsExpLbl.implicitWidth + 18
-                            radius: Theme.radiusSm
-                            color: Theme.cyanSoft
-                            border.color: Theme.cyan
+                            spacing: 8
                             Text {
-                                id: fpsExpLbl
-                                anchors.centerIn: parent
-                                text: qsTr("Prefer 60 FPS Exposure")
-                                color: Theme.cyan
-                                font.pixelSize: 10
-                                font.bold: true
+                                text: qsTr("Prefer 60 FPS")
+                                color: root.viewModel.preferFrameRate ? Theme.cyan : Theme.textSecondary
+                                font.pixelSize: 11
+                                font.bold: root.viewModel.preferFrameRate
+                                anchors.verticalCenter: parent.verticalCenter
                             }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.viewModel.applyPrefer60FpsExposure()
+                            StudioToggle {
+                                checked: root.viewModel.preferFrameRate
+                                activeColor: Theme.cyan
+                                anchors.verticalCenter: parent.verticalCenter
+                                onToggled: root.viewModel.setPreferFrameRate(!root.viewModel.preferFrameRate)
                             }
                         }
                     }
@@ -244,7 +241,7 @@ Rectangle {
                 height: hkCol.implicitHeight + 24
                 radius: Theme.radiusMd
                 color: Theme.bgCard
-                border.color: root.viewModel.emergencyHotkeyRegistered ? Theme.border : Theme.danger
+                border.color: root.viewModel.emergencyHotkeyConflict ? Theme.danger : Theme.border
 
                 Column {
                     id: hkCol
@@ -260,10 +257,12 @@ Rectangle {
                     }
 
                     Text {
-                        text: root.viewModel.emergencyHotkeyRegistered
-                              ? qsTr("Active binding: %1 (bypasses VFX compositor immediately without stopping capture)").arg(root.viewModel.emergencyHotkeyDisplay)
-                              : qsTr("Hotkey registration conflict! Select an alternate binding below.")
-                        color: root.viewModel.emergencyHotkeyRegistered ? Theme.textSecondary : Theme.danger
+                        text: !root.viewModel.emergencyHotkeySupported
+                              ? qsTr("Global hotkey registration arrives in M4 (in-app Ctrl+Alt+0 works while focused).")
+                              : (root.viewModel.emergencyHotkeyConflict
+                                 ? qsTr("Hotkey registration conflict! Select an alternate binding below.")
+                                 : qsTr("Active binding: %1 (bypasses VFX compositor immediately without stopping capture)").arg(root.viewModel.emergencyHotkeyDisplay))
+                        color: root.viewModel.emergencyHotkeyConflict ? Theme.danger : Theme.textSecondary
                         font.pixelSize: 11
                     }
 

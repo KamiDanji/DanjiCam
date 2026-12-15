@@ -159,10 +159,15 @@ Item {
                 clip: true
                 border.color: Theme.borderStrong
 
-                SyntheticPreview {
+                // Loaded only when live shared D3D11 preview is inactive (zero CPU/RAM when live).
+                Loader {
                     anchors.fill: parent
-                    viewModel: root.viewModel
-                    visible: !liveSharedPreview.active
+                    active: !liveSharedPreview.active
+                    sourceComponent: Component {
+                        SyntheticPreview {
+                            viewModel: root.viewModel
+                        }
+                    }
                 }
 
                 // Kept visible so Qt Quick creates its RHI renderer; fades in once live frames arrive.
