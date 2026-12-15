@@ -1,0 +1,33 @@
+# Build output (CMake presets put everything under out/)
+/out/
+/build/
+CMakeUserPresets.json
+
+# vcpkg manifest-mode install trees
+/vcpkg_installed/
+
+# IDE and tooling state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.cache/
+compile_commands.json
+
+# Compiled shaders and binaries outside out/
+*.cso
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+
+# Large or licensed model weights are fetched, never committed (DEPENDENCIES_AND_LICENSING.md)
+resources/models/**/*.onnx
+resources/models/**/*.engine
+
+# OS noise
+Thumbs.db
+desktop.ini

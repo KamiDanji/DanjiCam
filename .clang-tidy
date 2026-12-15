@@ -1,0 +1,17 @@
+---
+# Advisory in M0 (not run in CI yet). Tightened once the codebase has real implementations.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  concurrency-*,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-type-member-init,
+  misc-const-correctness,
+  modernize-use-nodiscard,
+  modernize-use-override,
+  performance-*,
+  readability-braces-around-statements
+WarningsAsErrors: ''
+HeaderFilterRegex: '(include|src|apps|tests)/.*'
+FormatStyle: file
