@@ -44,15 +44,39 @@ uploaded there (M1). Preprocessing a ROI into the NHWC tensor is one small compu
 ARCHITECTURE §4.4 and §5 are updated in M2.4.
 
 ## Risks
-- **The pose detector failed to convert** with tf2onnx (P5). Plan: try onnx2tf or a fixed
-  tf2onnx. Fallback: seed the body ROI from the segmentation matte's bounding box, since the
-  segmenter runs on the full frame anyway.
-- **Hand landmarks on DirectML** need a 256-byte-aligned row pitch (P5b: a width of 224 fails).
-  Pad the tensor texture's width, or use the readback path for that model on DirectML only.
+- ~~**The pose detector failed to convert** with tf2onnx (P5).~~ Resolved in M2.2. Its sparse
+  (DENSIFY) weights are made dense before conversion (`tools/models/densify_tflite.py`); max
+  error against TFLite is 4.9e-4.
+- ~~**Hand landmarks on DirectML** need a 256-byte-aligned row pitch.~~ Resolved in M2.1. Every
+  tensor texture holds 64 floats per row (256 bytes), whatever the model size.
+- **`face_landmarks` has a dynamic batch dimension.** TensorRT-RTX warns and builds a dynamic
+  profile, which works and matches exactly. `models-v2` should fix the batch at 1.
 - **Budget under games (R-05):** the per-model rates and ROI cascades are in M2.4; the governor
   is in M5.
 - **TensorRT-RTX cold start** (about 20 s for the first build of the full set): tracking starts
   degraded and switches on when ready. The Studio shows the state.
+
+## Progress
+- **M2.1 and M2.2 (2026-12-16).** `src/tracking/inference_runtime` and `preprocess`, `tools/models`,
+  release `models-v1`. The hardware test feeds each of the 7 image models through the D3D11
+  interop and through the CPU with the same tensor. Outputs are identical (|diff| 0) on
+  TensorRT-RTX and on DirectML, with CPU fallback disabled. p50 on the RTX 4070 includes
+  preprocessing, the fence hand-off and the output copy:
+
+  | Model | TensorRT-RTX p50 | DirectML p50 |
+  |---|---|---|
+  | pose_detector | 0.80 ms | 0.97 ms |
+  | pose_landmarks | 1.12 ms | 1.29 ms |
+  | face_detector | 0.42 ms | 0.51 ms |
+  | face_landmarks | 1.34 ms | 2.20 ms |
+  | hand_detector | 0.77 ms | 0.95 ms |
+  | hand_landmarks | 0.75 ms | 0.85 ms |
+  | selfie_multiclass | 2.15 ms | 2.36 ms |
+
+  With no runtime cache, each model takes 1.2–3.4 s to load on TensorRT-RTX (the TensorRT
+  engine build), against 0.1–0.9 s on DirectML. The TensorRT cache lives in
+  `%LOCALAPPDATA%\DanjiCam\trt-cache`. M2.4 sets it and loads models on the tracking
+  thread, so the output never waits.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late

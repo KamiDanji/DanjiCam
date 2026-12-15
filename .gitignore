@@ -31,3 +31,6 @@ resources/models/**/*.engine
 # OS noise
 Thumbs.db
 desktop.ini
+
+# Python bytecode (tools/)
+__pycache__/

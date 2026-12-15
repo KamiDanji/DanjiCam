@@ -47,14 +47,14 @@
 | CUDA runtime, cuBLAS, cuDNN (for the CUDA EP) | NVIDIA EULA / cuDNN SLA | Allowed for the listed redistributable DLLs, subject to EULA attachment terms | **1.9 GB measured (P5)** | **Rejected (P5):** largest, and slowest on nearly every model |
 | TensorRT-RTX (EP) | NVIDIA SLA, delivered by Windows ML's EP catalog | Not redistributed by us: Windows downloads it (280 MB, shared) | 0 in installer | **Proposed primary EP (P5)**. Runtime cache on disk |
 | DirectML | Microsoft license (redistributable NuGet) | Allowed; included in Windows ML | ~20 MB | **Proposed fallback EP (P5)**: offline, any vendor. Sustained-engineering status |
-| Windows ML (`Microsoft.Windows.AI.MachineLearning` / Windows App SDK ≥ 1.8.1) | MIT (SDK) + Microsoft EP terms | Self-contained for C++ | ~41 MB (ORT + DirectML) | **Proposed runtime (P5)**. FR-16: catalog EPs need one download; DirectML covers offline use (R-06) |
+| Windows ML (`Microsoft.Windows.AI.MachineLearning` / Windows App SDK ≥ 1.8.1) | MIT (SDK) + Microsoft EP terms | Self-contained for C++ | ~41 MB (ORT + DirectML) | **Adopted (M2.1).** NuGet 2.6.93, fetched by CMake pinned by SHA-256 (`219bd786…`). Its DLLs are deployed next to the exe. FR-16: catalog EPs need one download; DirectML covers offline use (R-06) |
 | NVIDIA Maxine AR/VFX SDK | NVIDIA proprietary SDK license | Per SDK terms (verify) | Large | Fallback only |
 
 ## 5. Model candidates (decision pending P6)
 
 | Model | Code license | Weights license | Training data concerns | Status |
 |---|---|---|---|---|
-| MediaPipe Pose / Face / Hand Landmarker, Selfie & Multiclass Segmenter | Apache-2.0 | Per model card (most published under Apache-2.0; **verify each**) | Model cards describe fairness evaluation; check terms | Candidate |
+| MediaPipe Pose / Face / Hand Landmarker, Selfie & Multiclass Segmenter | Apache-2.0 | Apache-2.0 (official model downloads) | Model cards describe fairness evaluation | **Set A, in use for M2** (final choice gated on P6). Converted to ONNX by `tools/models` and shipped as the GitHub release asset `danji-models-v1.zip` (SHA-256 `8769cf9a…`), which includes the Apache-2.0 text and a NOTICE stating the modifications. Fetched by CMake into `<exe>/models` |
 | MediaPipe Gesture Recognizer | Apache-2.0 | Per model card | | Optional |
 | RTMPose / RTMW (OpenMMLab MMPose) | Apache-2.0 | Released with the repository | COCO-WholeBody etc.: annotations are CC-BY-4.0, images under Flickr terms. **Needs legal review for commercial use.** | Candidate |
 | MODNet | Apache-2.0 | Verify the pretrained weight license | Portrait datasets: verify | Candidate |

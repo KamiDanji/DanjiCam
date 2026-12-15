@@ -2,7 +2,13 @@
 
 _Last updated: 2026-12-16_
 
-## Current milestone: M2, tracking (plan proposed: `docs/M2_PLAN.md`). M1 complete 2026-12-16 (`docs/M1_PLAN.md`, Results)
+## Current milestone: M2, tracking (`docs/M2_PLAN.md`, approved 2026-12-16). M1 complete 2026-12-16 (`docs/M1_PLAN.md`, Results)
+
+| M2 step | Status |
+|---|---|
+| M2.1 Inference runtime | Done (in review). TensorRT-RTX, then DirectML, then CPU. The D3D11 interop gives bit-identical outputs on all 7 image models, at 0.4–2.2 ms p50 on the RTX 4070 |
+| M2.2 Model pipeline | Done (in review). `tools/models`; release `models-v1`, fetched pinned by SHA-256 |
+| M2.3–M2.7 | Not started |
 
 | Item | Status |
 |---|---|
@@ -37,7 +43,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 |---|---|---|
 | M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
 | M1 | Camera capture and preview | **Done** 2026-12-16. PRs #24–#29 and #32. The Studio shows the live Brio at 1080p60 and 4K30; output 60.0 fps with 0 late ticks; replug recovery and steady-state zero allocations verified |
-| M2 | Tracking integration | Plan proposed (`docs/M2_PLAN.md`), awaiting owner approval |
+| M2 | Tracking integration | **In progress.** Plan approved 2026-12-16; M2.1 and M2.2 in review |
 | M3 | VFX integration | Not started (Antigravity) |
 | M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 accepted) |
 | M5 | Studio UI | Not started (Antigravity) |
