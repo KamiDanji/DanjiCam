@@ -37,7 +37,7 @@
 | nlohmann/json | vcpkg | Settings and presets | MIT | Header-only | Adopt |
 | GoogleTest | vcpkg | Tests (not shipped) | BSD-3 | Tests only | Adopt |
 | DirectXMath | Windows SDK | Math | MIT | Header-only | Adopt |
-| libjpeg-turbo | vcpkg | MJPEG decode (if chosen in P1) | IJG + BSD-3 + zlib | Static | Conditional (P1) |
+| libjpeg-turbo | vcpkg (feature `prototypes` only) | MJPEG decode (P1 prototype) | IJG + BSD-3 + zlib | Static | **Not adopted** (P1: Frame Server NV12 at equal cost). Fallback only |
 
 ## 4. ML runtime candidates (decision pending P5)
 

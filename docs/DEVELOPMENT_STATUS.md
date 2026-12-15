@@ -10,9 +10,9 @@ _Last updated: 2026-12-15_
 | PRD (`docs/PRD.md`) | v0.1. All open questions resolved 2026-12-15 (proposed defaults approved; Q-12 = GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | v0.2: compose thread split from output after PR #1 review |
 | Technology evaluation | Draft v0.1 |
-| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). P1, P2, P5–P8 not started |
+| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). P2, P5–P8 not started |
 | Dependency and licensing assessment | Draft v0.1 |
-| ADRs 0001–0014 | 0001–0003 and 0008–0014 Accepted. 0004–0007 Proposed, gated on prototypes |
+| ADRs 0001–0014 | 0001–0003, 0005 and 0008–0014 Accepted. 0004 awaits owner acceptance (P1 passed). 0006, 0007 Proposed, gated on P5/P6 |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
 | API docs (`docs/api/`) | Core, GPU and output match the M0 implementation. `EngineController` rev 2 (issue #3) is in review. The others are draft. |
 | M0.1 Repo hygiene | Done |
@@ -39,12 +39,12 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M1 | Camera capture and preview | Not started (needs P1, P7) |
 | M2 | Tracking integration | Not started (needs P5, P6) |
 | M3 | VFX integration | Not started (Antigravity) |
-| M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 awaits acceptance) |
+| M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 accepted) |
 | M5 | Studio UI | Not started (Antigravity) |
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4 and P3 passed (2026-12-15); ADR-0005 awaits owner acceptance. Next: P1 (Brio modes).
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). P4, P3 and P1 passed; ADR-0005 accepted (2026-12-15); ADR-0004 awaits acceptance. Next: P2 (D3D11 pipeline budget).
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.

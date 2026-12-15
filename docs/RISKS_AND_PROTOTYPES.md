@@ -13,7 +13,8 @@ Prototypes are throwaway spikes under `tools/prototypes/<Pn>-<name>/`. Each one 
 |---|---|---|---|---|---|---|
 | R-01 | Cross-session frame transport (user session → Frame Server in Session 0) is not possible with GPU sharing | Medium | High (forces a CPU readback path) | FR-08, FR-14 | Prototype both the GPU and the CPU shared-memory paths. The CPU path's cost is bounded (~187 MB/s). | P3 |
 | R-02 | Discord does not list or stream an MF virtual camera, or does not negotiate 1080p60 | Medium | **Critical** | FR-15 | Test early (first prototype week). Offer multiple media types. A DirectShow contingency needs owner approval. | P4 |
-| R-03 | MJPEG 4K30 decode costs too much CPU alongside games | Medium | Medium | FR-07, FR-17 | Measure MF MFT vs libjpeg-turbo vs GPU decode. The governor falls back to 1080p60. | P1 |
+| R-03 | MJPEG 4K30 decode costs too much CPU alongside games | **Retired (P1)** | — | FR-07, FR-17 | Frame Server NV12: 0.42 cores at 2160p30, 0.18 at 1080p60. | P1 |
+| R-03b | Low light makes the camera's auto exposure lower the frame rate (Brio: 60 → 15–40 fps) | High | Medium | FR-07, FR-08 | Exposure management in capture ("prefer frame rate": manual exposure plus gain); report the delivered rate; the governor must not mistake it for load. | P1 |
 | R-04 | 4K30 capture vs 1080p60 output: product expectations unclear | High | Medium | FR-07, FR-08 | Owner decision Q-03 | — |
 | R-05 | Combined tracking (body + face + hands + segmentation) exceeds its GPU budget when a game is running | Medium | High | FR-09, FR-17 | Use ROI cascades, per-model rates, the governor, and TensorRT-RTX FP16 | P5, P6 |
 | R-06 | Windows ML's runtime EP download violates "no cloud dependencies" | High (by design) | Medium | FR-16 | Verify offline provisioning, otherwise bundle ORT with the EP directly | P5 |
