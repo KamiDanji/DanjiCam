@@ -40,6 +40,7 @@
 The preview shows the post-router output, which is what the virtual camera emits.
 
 - The engine renders it into `kPreviewSlots` (3) shared textures and signals a shared `ID3D11Fence`.
+- **Format:** `PreviewSurface::format` is `RGBA8_sRGB` (`DXGI_FORMAT_R8G8B8A8_UNORM_SRGB`). It is copy-compatible with `QQuickRhiItem`'s `RGBA8` buffer (same `R8G8B8A8_TYPELESS` family), and the bytes are sRGB-encoded for display. BGRA8 is not used because `QQuickRhiItem` has no BGRA format, and `CopyResource` across format families is dropped silently (#22). The UI must check that its destination's size and format family match before copying.
 - **Once per `generation`:** the UI calls `previewSurface()` and opens the NT handles on its own D3D11 device (`ID3D11Device1::OpenSharedResource1`, `ID3D11Device5::OpenSharedFence`). The handles are engine-owned. The UI must not close them, and reopens when `generation` changes (device loss or resize).
 - **Each UI frame** (from `QQuickRhiItem` render/sync):
   1. call `latestPreviewFrame()`;

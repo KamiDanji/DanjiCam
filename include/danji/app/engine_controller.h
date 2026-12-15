@@ -75,7 +75,10 @@ struct PreviewSurface {
     std::array<HANDLE, kPreviewSlots> textures{};  // shared NT handles; engine-owned
     HANDLE           fence = nullptr;              // shared NT handle of an ID3D11Fence; engine-owned
     Size2D           size{};
-    gpu::PixelFormat format = gpu::PixelFormat::BGRA8;
+    // R8G8B8A8_UNORM_SRGB: same typeless family as QQuickRhiItem's RGBA8 color
+    // buffer, so the UI can CopyResource it (Qt has no BGRA option; #22). The
+    // bytes are sRGB-encoded, which is what the UI's non-sRGB RGBA8 buffer shows.
+    gpu::PixelFormat format = gpu::PixelFormat::RGBA8_sRGB;
     std::uint64_t    generation = 0;               // changes on device loss / resize; reopen then
 };
 
