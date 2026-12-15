@@ -13,9 +13,12 @@ Window {
     title: qsTr("Danji Cam Studio")
     color: Theme.bgBase
 
+    // Pause preview GPU work when minimized during gaming (FR-17, docs/api/app.md).
+    onVisibilityChanged: root.viewModel.setPreviewEnabled(visibility !== Window.Minimized)
+
     // Emergency clean-camera output shortcut (Ctrl+Alt+0, ARCHITECTURE §7.3).
     Shortcut {
-        sequence: "Ctrl+Alt+0"
+        sequence: root.viewModel.emergencyHotkeyDisplay
         onActivated: root.viewModel.toggleCleanOutput()
     }
 

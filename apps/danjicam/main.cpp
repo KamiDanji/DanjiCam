@@ -94,7 +94,9 @@ int main(int argc, char* argv[]) {
     const QString screenshotPath = parseScreenshotArg(argc, argv);
 
     danji::ui::registerQmlTypes();
-    danji::ui::StudioViewModel viewModel(QStringLiteral(DANJI_VERSION_STRING), adapterName);
+    danji::ui::SyntheticEngineController controller;
+    danji::ui::StudioViewModel viewModel(controller, QStringLiteral(DANJI_VERSION_STRING),
+                                         adapterName);
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties(QVariantMap{

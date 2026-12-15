@@ -2,6 +2,7 @@
 #pragma once
 
 #include "studio_view_model.h"
+#include "synthetic_engine_controller.h"
 
 namespace danji::ui {
 
