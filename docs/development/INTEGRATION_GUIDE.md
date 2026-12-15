@@ -12,8 +12,9 @@ This guide covers how work moves from an agent branch into `develop`, and from `
 ## 1. Before opening a PR (author checklist)
 
 - [ ] Branch is up to date: `git fetch origin && git merge origin/develop`, with conflicts resolved (§4).
-- [ ] Builds from clean with the presets on the author's own branch. *Not applicable until M0.2 lands.*
-- [ ] `ctest --preset <preset>` passes, and new code has tests (ADR-0013). *Not applicable until M0.5 lands.*
+- [ ] Builds from clean with the presets on the author's own branch (see [BUILDING.md](BUILDING.md)).
+- [ ] `ctest --preset <preset>` passes (unit, gpu, lint), and new code has tests (ADR-0013).
+- [ ] CI (`.github/workflows/windows.yml`) is green on the PR.
 - [ ] No new compiler warnings (`/W4 /WX`).
 - [ ] Documentation is updated: `docs/api/*` for interface changes, an ADR for decisions, `docs/DEVELOPMENT_STATUS.md` for milestone progress.
 - [ ] Any interface or build-graph change is called out in the PR description (AGENT_OWNERSHIP §3).
@@ -49,7 +50,7 @@ What and why, in 1–3 sentences.
    - No hooks, injection or desktop overlays (FR-18, FR-19, ADR-0011).
    - The Clean path stays independent of tracking, VFX and the compositor (ARCHITECTURE §7.2).
    - RAII, explicit ownership, bounded queues, monotonic timestamps.
-4. **Integration build:** until CI exists (M0.11), the reviewer verifies the build in the integration workspace without merging:
+4. **Integration build:** CI must be green. For PRs that touch shared interfaces or the build graph, the reviewer also verifies the merged result locally in the integration workspace without merging:
 
    ```powershell
    cd C:\Dev\DanjiCam            # on develop, clean working tree
