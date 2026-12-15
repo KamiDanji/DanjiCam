@@ -1,4 +1,4 @@
-// Danji Cam — QQuickRhiItem shared D3D11 preview renderer implementation (P7).
+// Danji Cam — QQuickRhiItem shared D3D11 preview renderer implementation (P7, M1).
 #include "d3d11_shared_preview_item.h"
 
 #include "shared_texture_consumer.h"
@@ -23,6 +23,7 @@ protected:
         uiDevice5_.Reset();
         uiContext4_.Reset();
         consumer_.release();
+        lastFenceValue_ = 0;
 
         QRhi* r = rhi();
         if (r == nullptr || r->backend() != QRhi::D3D11) {
@@ -54,13 +55,15 @@ protected:
 
         const auto latest = controller_->latestPreviewFrame();
         if (!latest.has_value()) {
+            lastFenceValue_ = 0;
             reportActive(false);
             return;
         }
 
         // Open (or reopen on generation change) the engine's shared NT handles.
         if (!consumer_.isOpen() || consumer_.generation() != latest->generation) {
-            auto surface = controller_->previewSurface();
+            lastFenceValue_ = 0;
+            auto surface    = controller_->previewSurface();
             if (!surface.has_value()) {
                 consumer_.release();
                 reportActive(false);
@@ -89,7 +92,13 @@ protected:
         dstD3d->GetDesc(&dstDesc);
         if (dstDesc.Width == consumer_.surfaceSize().width &&
             dstDesc.Height == consumer_.surfaceSize().height) {
-            const bool ok = consumer_.copyFrame(*uiContext4_.Get(), *latest, *dstD3d);
+            bool ok = true;
+            if (latest->fenceValue != lastFenceValue_) {
+                ok = consumer_.copyFrame(*uiContext4_.Get(), *latest, *dstD3d);
+                if (ok) {
+                    lastFenceValue_ = latest->fenceValue;
+                }
+            }
             reportActive(ok);
         } else {
             // Request exact color buffer size match on GUI thread for zero-shader CopyResource.
@@ -106,7 +115,7 @@ protected:
             reportActive(false);
         }
 
-        // Schedule next frame poll on Qt's vsync cadence.
+        // Keep polling at Qt's vsync cadence while receiving live frames.
         update();
     }
 
@@ -118,12 +127,13 @@ private:
             item_, [item = item_, active] { item->setActiveState(active); }, Qt::QueuedConnection);
     }
 
-    D3D11SharedPreviewItem*                       item_       = nullptr;
-    app::EngineController*                        controller_ = nullptr;
-    Microsoft::WRL::ComPtr<ID3D11Device5>         uiDevice5_;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext4>  uiContext4_;
-    SharedTextureConsumer                         consumer_;
-    bool                                          lastActive_ = false;
+    D3D11SharedPreviewItem*                      item_       = nullptr;
+    app::EngineController*                       controller_ = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Device5>        uiDevice5_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext4> uiContext4_;
+    SharedTextureConsumer                        consumer_;
+    std::uint64_t                                lastFenceValue_ = 0;
+    bool                                         lastActive_     = false;
 };
 
 }  // namespace
@@ -131,6 +141,16 @@ private:
 D3D11SharedPreviewItem::D3D11SharedPreviewItem(QQuickItem* parent) : QQuickRhiItem(parent) {
     setColorBufferFormat(TextureFormat::RGBA8);
     setAlphaBlending(false);
+
+    // Lightweight standby probe (100 ms) so the preview lights up immediately once
+    // M1's PreviewSink publishes its first frame or recovers after camera replug.
+    standbyPollTimer_.setInterval(100);
+    connect(&standbyPollTimer_, &QTimer::timeout, this, [this] {
+        if (!active_ && viewModel_ != nullptr) {
+            update();
+        }
+    });
+    standbyPollTimer_.start();
 }
 
 QObject* D3D11SharedPreviewItem::viewModel() const {
@@ -140,7 +160,13 @@ QObject* D3D11SharedPreviewItem::viewModel() const {
 void D3D11SharedPreviewItem::setViewModel(QObject* vm) {
     auto* typed = qobject_cast<StudioViewModel*>(vm);
     if (viewModel_ == typed) return;
+    if (viewModel_ != nullptr) {
+        disconnect(viewModel_, nullptr, this, nullptr);
+    }
     viewModel_ = typed;
+    if (viewModel_ != nullptr) {
+        connect(viewModel_, &StudioViewModel::statusChanged, this, [this] { update(); });
+    }
     emit viewModelChanged();
     update();
 }
@@ -152,6 +178,11 @@ app::EngineController* D3D11SharedPreviewItem::engineController() const noexcept
 void D3D11SharedPreviewItem::setActiveState(bool active) {
     if (active_ == active) return;
     active_ = active;
+    if (active_) {
+        standbyPollTimer_.stop();
+    } else {
+        standbyPollTimer_.start();
+    }
     emit activeChanged();
 }
 

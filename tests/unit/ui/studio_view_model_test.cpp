@@ -174,5 +174,24 @@ TEST(StudioViewModelTest, GestureMappingsAddUpdateRemoveAndRejectDisallowedActio
     EXPECT_EQ(vm.gestureMappings().size(), initialCount);
 }
 
+TEST(StudioViewModelTest, M1CameraStatusTelemetryAndPrefer60FpsExposure) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    EXPECT_EQ(vm.cameraStatusText(), QStringLiteral("Running"));
+    EXPECT_EQ(vm.cameraStatusLevel(), QStringLiteral("ok"));
+    EXPECT_NEAR(vm.captureFps(), 60.0, 0.1);
+    EXPECT_EQ(vm.droppedFrames(), 0U);
+
+    // One-click P1 helper disables Auto Exposure and caps manual exposure to -6.
+    vm.applyPrefer60FpsExposure();
+    auto expAuto = controller.cameraControl(capture::CameraControl::ExposureAuto);
+    auto expVal  = controller.cameraControl(capture::CameraControl::Exposure);
+    ASSERT_TRUE(expAuto.has_value());
+    ASSERT_TRUE(expVal.has_value());
+    EXPECT_EQ(*expAuto, 0);
+    EXPECT_EQ(*expVal, -6);
+}
+
 }  // namespace
 }  // namespace danji::ui

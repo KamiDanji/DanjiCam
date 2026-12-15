@@ -46,11 +46,38 @@ Rectangle {
                     anchors.margins: 12
                     spacing: 10
 
-                    Text {
-                        text: qsTr("Camera Source & Capture Mode (FR-06, FR-07)")
-                        color: Theme.textPrimary
-                        font.pixelSize: 13
-                        font.bold: true
+                    Item {
+                        width: parent.width
+                        height: 24
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Camera Source & Capture Mode (FR-06, FR-07)")
+                            color: Theme.textPrimary
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 24
+                            width: refLbl.implicitWidth + 16
+                            radius: 4
+                            color: Theme.bgPanel
+                            border.color: Theme.borderStrong
+                            Text {
+                                id: refLbl
+                                anchors.centerIn: parent
+                                text: qsTr("Refresh Devices")
+                                color: Theme.textSecondary
+                                font.pixelSize: 10
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.viewModel.refreshCameras()
+                            }
+                        }
                     }
 
                     Flow {
@@ -125,11 +152,39 @@ Rectangle {
                     anchors.margins: 12
                     spacing: 10
 
-                    Text {
-                        text: qsTr("Hardware Camera Controls (Lock Auto Exposure & White Balance before Plate Capture)")
-                        color: Theme.textPrimary
-                        font.pixelSize: 13
-                        font.bold: true
+                    Item {
+                        width: parent.width
+                        height: 26
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Hardware Camera Controls (Lock Exposure/WB for 60 FPS & Plate Capture)")
+                            color: Theme.textPrimary
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 26
+                            width: fpsExpLbl.implicitWidth + 18
+                            radius: Theme.radiusSm
+                            color: Theme.cyanSoft
+                            border.color: Theme.cyan
+                            Text {
+                                id: fpsExpLbl
+                                anchors.centerIn: parent
+                                text: qsTr("Prefer 60 FPS Exposure")
+                                color: Theme.cyan
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.viewModel.applyPrefer60FpsExposure()
+                            }
+                        }
                     }
 
                     Repeater {

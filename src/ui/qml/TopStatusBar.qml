@@ -61,13 +61,15 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
         }
 
-        // Camera connection status pill
+        // Camera connection status pill (M1: Running / Starting / Lost / Busy / Error / Stopped)
         Rectangle {
             height: 30
             width: camRow.implicitWidth + 20
             radius: Theme.radiusSm
-            color: Theme.bgCard
-            border.color: Theme.border
+            color: root.viewModel.cameraStatusLevel === "error" ? Theme.dangerSoft
+                   : (root.viewModel.cameraStatusLevel === "warn" ? Theme.warningSoft : Theme.bgCard)
+            border.color: root.viewModel.cameraStatusLevel === "error" ? Theme.danger
+                          : (root.viewModel.cameraStatusLevel === "warn" ? Theme.warning : Theme.border)
             anchors.verticalCenter: parent.verticalCenter
 
             Row {
@@ -78,11 +80,15 @@ Rectangle {
                     width: 8
                     height: 8
                     radius: 4
-                    color: root.viewModel.cameraConnected ? Theme.success : Theme.danger
+                    color: root.viewModel.cameraStatusLevel === "ok" ? Theme.success
+                           : (root.viewModel.cameraStatusLevel === "warn" ? Theme.warning
+                           : (root.viewModel.cameraStatusLevel === "error" ? Theme.danger : Theme.textMuted))
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
-                    text: root.viewModel.cameraName + " (" + root.viewModel.cameraModeText + ")"
+                    text: root.viewModel.cameraStatusLevel === "ok"
+                          ? (root.viewModel.cameraName + " (" + root.viewModel.cameraModeText + ")")
+                          : (root.viewModel.cameraName + " · " + root.viewModel.cameraStatusText)
                     color: Theme.textPrimary
                     font.pixelSize: 11
                     anchors.verticalCenter: parent.verticalCenter
@@ -141,7 +147,12 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 10
                 Text {
-                    text: root.viewModel.outputFps.toFixed(1) + " FPS"
+                    text: "Cam " + root.viewModel.captureFps.toFixed(0) + " fps"
+                    color: Theme.cyan
+                    font.pixelSize: 11
+                }
+                Text {
+                    text: "Out " + root.viewModel.outputFps.toFixed(1) + " FPS"
                     color: Theme.success
                     font.pixelSize: 11
                     font.bold: true
@@ -150,6 +161,13 @@ Rectangle {
                     text: root.viewModel.gpuFrameMs.toFixed(2) + " ms"
                     color: Theme.textSecondary
                     font.pixelSize: 11
+                }
+                Text {
+                    visible: root.viewModel.droppedFrames > 0
+                    text: "Drop " + root.viewModel.droppedFrames
+                    color: Theme.warning
+                    font.pixelSize: 11
+                    font.bold: true
                 }
                 Text {
                     text: qsTr("Tier: %1").arg(root.viewModel.governorLevel)

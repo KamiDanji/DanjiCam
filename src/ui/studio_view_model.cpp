@@ -192,6 +192,30 @@ QString StudioViewModel::cameraModeText() const {
         .arg(std::lround(m.rate.fps()));
 }
 
+QString StudioViewModel::cameraStatusText() const {
+    switch (status_.camera) {
+        case capture::CameraStatus::Stopped: return QStringLiteral("Stopped");
+        case capture::CameraStatus::Starting: return QStringLiteral("Starting");
+        case capture::CameraStatus::Running: return QStringLiteral("Running");
+        case capture::CameraStatus::Lost: return QStringLiteral("Lost (Unplugged)");
+        case capture::CameraStatus::Busy: return QStringLiteral("Busy");
+        case capture::CameraStatus::Error: return QStringLiteral("Error");
+    }
+    return QStringLiteral("Stopped");
+}
+
+QString StudioViewModel::cameraStatusLevel() const {
+    switch (status_.camera) {
+        case capture::CameraStatus::Running: return QStringLiteral("ok");
+        case capture::CameraStatus::Starting:
+        case capture::CameraStatus::Lost:
+        case capture::CameraStatus::Busy: return QStringLiteral("warn");
+        case capture::CameraStatus::Error: return QStringLiteral("error");
+        case capture::CameraStatus::Stopped:
+        default: return QStringLiteral("idle");
+    }
+}
+
 QString StudioViewModel::virtualCameraStatusText() const {
     return status_.virtualCameraConnected ? QStringLiteral("Live · 1080p60 NV12")
                                           : QStringLiteral("Standby");
@@ -822,7 +846,23 @@ void StudioViewModel::removeAsset(const QString& assetId) {
 }
 
 void StudioViewModel::selectCamera(const QString& symbolicLink) {
-    (void)controller_.selectCamera(symbolicLink.toStdWString());
+    const std::wstring target = symbolicLink.toStdWString();
+    if (controller_.selectCamera(target).has_value()) {
+        for (const auto& cam : controller_.cameras()) {
+            if (cam.symbolicLink == target) {
+                cameraName_ = QString::fromStdWString(cam.friendlyName);
+                break;
+            }
+        }
+    }
+    emit statusChanged();
+}
+
+void StudioViewModel::refreshCameras() {
+    const auto cams = controller_.cameras();
+    if (!cams.empty() && cameraName_ == QStringLiteral("No Camera")) {
+        cameraName_ = QString::fromStdWString(cams.front().friendlyName);
+    }
     emit statusChanged();
 }
 
@@ -843,6 +883,19 @@ void StudioViewModel::setCameraControl(const QString& controlName, int value) {
     else return;
 
     (void)controller_.setCameraControl(ctrl, value);
+    emit statusChanged();
+}
+
+void StudioViewModel::applyPrefer60FpsExposure() {
+    // P1 finding (R-03b): disabling Auto Exposure and capping exposure to ~-6 (~1/64 s)
+    // prevents the Logitech Brio from dropping to 15-40 fps in room light.
+    if (controller_.cameraControlRange(capture::CameraControl::ExposureAuto).has_value()) {
+        (void)controller_.setCameraControl(capture::CameraControl::ExposureAuto, 0);
+    }
+    if (const auto range = controller_.cameraControlRange(capture::CameraControl::Exposure)) {
+        const std::int32_t target = std::clamp(-6, range->min, range->max);
+        (void)controller_.setCameraControl(capture::CameraControl::Exposure, target);
+    }
     emit statusChanged();
 }
 
