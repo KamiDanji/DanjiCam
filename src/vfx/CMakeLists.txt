@@ -69,6 +69,15 @@ danji_compile_hlsl(anime_rain.hlsl         PSMain ps_5_0 kAnimeRainPs         an
 danji_compile_hlsl(chromatic_glitch.hlsl   VSMain vs_5_0 kChromaticGlitchVs   chromatic_glitch_vs.h)
 danji_compile_hlsl(chromatic_glitch.hlsl   PSMain ps_5_0 kChromaticGlitchPs   chromatic_glitch_ps.h)
 
+danji_compile_hlsl(magic_circle.hlsl       VSMain vs_5_0 kMagicCircleVs       magic_circle_vs.h)
+danji_compile_hlsl(magic_circle.hlsl       PSMain ps_5_0 kMagicCirclePs       magic_circle_ps.h)
+
+danji_compile_hlsl(anime_sweatdrop.hlsl    VSMain vs_5_0 kAnimeSweatdropVs    anime_sweatdrop_vs.h)
+danji_compile_hlsl(anime_sweatdrop.hlsl    PSMain ps_5_0 kAnimeSweatdropPs    anime_sweatdrop_ps.h)
+
+danji_compile_hlsl(anime_anger_vein.hlsl   VSMain vs_5_0 kAnimeAngerVeinVs    anime_anger_vein_vs.h)
+danji_compile_hlsl(anime_anger_vein.hlsl   PSMain ps_5_0 kAnimeAngerVeinPs    anime_anger_vein_ps.h)
+
 set(VFX_SOURCES
     ${VFX_GENERATED_SHADER_HEADERS}
     asset_store.cpp

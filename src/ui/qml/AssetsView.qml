@@ -1,8 +1,20 @@
 import QtQuick
+import QtQuick.Dialogs
 
 Rectangle {
     id: root
     required property var viewModel
+
+    FileDialog {
+        id: assetBrowseDialog
+        title: qsTr("Select Image Asset")
+        nameFilters: [qsTr("Image Assets (*.png *.jpg *.jpeg *.webp *.dds)")]
+        onAccepted: {
+            if (root.viewModel.importAssetFromPath(selectedFile.toString())) {
+                assetPathInput.text = ""
+            }
+        }
+    }
 
     radius: Theme.radiusLg
     color: Theme.bgPanel
@@ -26,13 +38,13 @@ Rectangle {
             font.pixelSize: 11
         }
 
-        // File path import bar
+        // File path import bar + native Browse button
         Row {
             width: parent.width
-            spacing: 10
+            spacing: 8
 
             Rectangle {
-                width: parent.width - 150
+                width: parent.width - 256
                 height: 34
                 radius: Theme.radiusSm
                 color: Theme.bgInput
@@ -50,11 +62,35 @@ Rectangle {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("C:\\path\\to\\custom_heart_sprite.png")
+                        text: qsTr("Browse or enter path to PNG, JPG, WebP, or DDS...")
                         color: Theme.textMuted
                         font.pixelSize: 12
                         visible: assetPathInput.text.length === 0
                     }
+                }
+            }
+
+            Rectangle {
+                width: 100
+                height: 34
+                radius: Theme.radiusSm
+                color: browseArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                border.color: Theme.cyan
+
+                Text {
+                    anchors.centerIn: parent
+                    text: qsTr("Browse...")
+                    color: Theme.cyan
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: browseArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: assetBrowseDialog.open()
                 }
             }
 
@@ -129,11 +165,23 @@ Rectangle {
 
                     Rectangle {
                         width: 44
-                        height: 26
+                        height: 38
                         radius: 4
                         color: Theme.cyanSoft
+                        clip: true
                         anchors.verticalCenter: parent.verticalCenter
+
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            visible: Boolean(modelData.previewUrl && modelData.previewUrl.length > 0)
+                            source: modelData.previewUrl || ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+
                         Text {
+                            visible: !(modelData.previewUrl && modelData.previewUrl.length > 0)
                             anchors.centerIn: parent
                             text: modelData.format
                             color: Theme.cyan
