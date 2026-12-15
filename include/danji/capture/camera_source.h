@@ -3,6 +3,7 @@
 #pragma once
 
 #include <danji/core/types.h>
+#include <danji/gpu/cpu_frame.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -49,18 +50,11 @@ struct ControlRange {
 enum class CameraStatus : std::uint8_t { Stopped, Starting, Running, Lost, Busy, Error };
 
 // One NV12 camera frame in system memory, as Windows Frame Server delivers it
-// (ADR-0004, P1). The planes stay valid while the CameraFramePtr is alive; it
-// keeps the underlying Media Foundation buffer locked, so no copy is made.
-// Hold frames briefly: the camera has a small pool of buffers (M1_PLAN: at most 2).
-struct CameraFrame {
-    FrameId          id{};
-    Timestamp        captureTime{};  // exposure time in the Clock (QPC) domain
-    Size2D           size{};
-    std::uint32_t    pitch = 0;      // bytes per row, both planes
-    const std::byte* y  = nullptr;   // size.height rows
-    const std::byte* uv = nullptr;   // size.height / 2 rows of interleaved U, V
-};
-using CameraFramePtr = std::shared_ptr<const CameraFrame>;
+// (ADR-0004, P1). Capture keeps the Media Foundation buffer locked while the
+// pointer is alive, so no copy is made. Hold frames briefly: the camera has a
+// small pool of buffers (M1_PLAN: at most 2).
+using CameraFrame    = gpu::CpuNv12Frame;
+using CameraFramePtr = gpu::CpuNv12FramePtr;
 
 // Called on the capture thread for every frame. MUST NOT block.
 using FrameCallback  = std::function<void(CameraFramePtr)>;
