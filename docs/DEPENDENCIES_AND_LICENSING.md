@@ -39,15 +39,15 @@
 | DirectXMath | Windows SDK | Math | MIT | Header-only | Adopt |
 | libjpeg-turbo | vcpkg (feature `prototypes` only) | MJPEG decode (P1 prototype) | IJG + BSD-3 + zlib | Static | **Not adopted** (P1: Frame Server NV12 at equal cost). Fallback only |
 
-## 4. ML runtime candidates (decision pending P5)
+## 4. ML runtime (ADR-0006 accepted: Windows ML + TensorRT-RTX catalog EP + DirectML fallback)
 
 | Candidate | License | Redistribution | Size impact | Notes |
 |---|---|---|---|---|
 | ONNX Runtime | MIT | Free | ~10–20 MB core | Adopt as the API (proposed) |
-| CUDA runtime, cuBLAS, cuDNN (for the CUDA EP) | NVIDIA EULA / cuDNN SLA | Allowed for the listed redistributable DLLs, subject to EULA attachment terms | **Hundreds of MB to over 1 GB** | Large installer. NVIDIA only. |
-| TensorRT-RTX (EP) | NVIDIA SLA | Runtime redistributable per SLA (verify) | Moderate | Engine cache on disk |
-| DirectML | Microsoft license (redistributable NuGet) | Allowed | Small | Sustained-engineering status |
-| Windows ML (`Microsoft.Windows.AI.MachineLearning` / Windows App SDK ≥ 1.8.1) | MIT (SDK) + Microsoft EP terms | App payload small. **EPs are downloaded by Windows.** | Small | **FR-16 concern** (TECHNOLOGY_EVALUATION §5) |
+| CUDA runtime, cuBLAS, cuDNN (for the CUDA EP) | NVIDIA EULA / cuDNN SLA | Allowed for the listed redistributable DLLs, subject to EULA attachment terms | **1.9 GB measured (P5)** | **Rejected (P5):** largest, and slowest on nearly every model |
+| TensorRT-RTX (EP) | NVIDIA SLA, delivered by Windows ML's EP catalog | Not redistributed by us: Windows downloads it (280 MB, shared) | 0 in installer | **Proposed primary EP (P5)**. Runtime cache on disk |
+| DirectML | Microsoft license (redistributable NuGet) | Allowed; included in Windows ML | ~20 MB | **Proposed fallback EP (P5)**: offline, any vendor. Sustained-engineering status |
+| Windows ML (`Microsoft.Windows.AI.MachineLearning` / Windows App SDK ≥ 1.8.1) | MIT (SDK) + Microsoft EP terms | Self-contained for C++ | ~41 MB (ORT + DirectML) | **Proposed runtime (P5)**. FR-16: catalog EPs need one download; DirectML covers offline use (R-06) |
 | NVIDIA Maxine AR/VFX SDK | NVIDIA proprietary SDK license | Per SDK terms (verify) | Large | Fallback only |
 
 ## 5. Model candidates (decision pending P6)
