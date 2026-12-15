@@ -66,7 +66,10 @@ danji_add_test(danji_app_gpu_tests gpu
     LINK danji::app)
 
 danji_add_test(danji_tracking_tests unit
-    SOURCES unit/tracking/preprocess_math_test.cpp
+    SOURCES
+        unit/tracking/decoders_test.cpp
+        unit/tracking/preprocess_math_test.cpp
+        unit/tracking/smoothing_test.cpp
     LINK danji::tracking)
 target_include_directories(danji_tracking_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
 
