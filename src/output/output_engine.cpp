@@ -41,6 +41,7 @@ struct OutputEngine::Impl {
     ComPtr<ID3D11Texture2D>          upload;  // dynamic NV12, camera size
     ComPtr<ID3D11ShaderResourceView> uploadY, uploadUV;
     Size2D                           uploadSize{};
+    std::uint64_t                    uploadsCreated = 0;
     std::shared_ptr<gpu::GpuFrame>   clean;
     std::shared_ptr<gpu::GpuFrame>   unavailable;
     Timestamp                        lastCamera{};
@@ -78,6 +79,7 @@ struct OutputEngine::Impl {
             return makeHResultError(hr, "camera upload chroma view");
         }
         uploadSize = size;
+        ++uploadsCreated;
         log::info("output: camera upload texture {}x{}", size.width, size.height);
         return {};
     }
@@ -163,6 +165,7 @@ struct OutputEngine::Impl {
         stats.sequence = info.sequence;
         stats.cameraAvailable = cameraAvailable;
         stats.effectiveSource = info.effective;
+        stats.texturesCreated = pool->texturesCreated() + uploadsCreated;
     }
 
     void run() {

@@ -52,6 +52,7 @@ danji_add_test(danji_gpu_tests gpu
 danji_add_test(danji_output_gpu_tests gpu
     SOURCES
         gpu/output/output_engine_test.cpp
+        gpu/output/output_steady_state_test.cpp
     LINK danji::output)
 
 danji_add_test(danji_app_tests unit
