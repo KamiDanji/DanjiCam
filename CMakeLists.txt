@@ -11,6 +11,7 @@ endif()
 
 option(DANJI_BUILD_APP   "Build the Qt studio application (requires Qt 6, see docs/development/BUILDING.md)" ON)
 option(DANJI_BUILD_TESTS "Build the test suite" ON)
+option(DANJI_BUILD_PROTOTYPES "Build feasibility prototypes in tools/prototypes" ON)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,4 +36,8 @@ endif()
 
 if(DANJI_BUILD_TESTS)
     add_subdirectory(tests)
+endif()
+
+if(DANJI_BUILD_PROTOTYPES)
+    add_subdirectory(tools/prototypes)
 endif()
