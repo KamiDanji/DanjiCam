@@ -88,6 +88,9 @@ TEST(CameraToPreviewTest, BrioReachesThePreviewAt60Hz) {
         ::CoUninitialize();
         GTEST_SKIP() << "camera would not start streaming (busy in another app)";
     }
+    // Auto exposure in a dim room drops the Brio to 15 fps (P1); lock it to the frame rate.
+    ASSERT_TRUE((*camera)->setControl(capture::CameraControl::PreferFrameRate, 1).has_value());
+    std::this_thread::sleep_for(1500ms);
     const auto before = (*engine)->stats();
     std::this_thread::sleep_for(3s);
     const auto after = (*engine)->stats();
@@ -125,7 +128,8 @@ TEST(CameraToPreviewTest, BrioReachesThePreviewAt60Hz) {
                 static_cast<unsigned long long>(after.lateTicks - before.lateTicks));
     EXPECT_NEAR(outputFps, 60.0, 1.5);
     EXPECT_TRUE(after.cameraAvailable);
-    EXPECT_GT(uploadFps, 10.0);
+    EXPECT_GT(cameraFps, 55.0F);
+    EXPECT_GT(uploadFps, 55.0);
     ::CoUninitialize();
 }
 
