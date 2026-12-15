@@ -1,0 +1,51 @@
+// Danji Cam — GPU Sakura Petals Effect (FR-11, ADR-0003).
+#pragma once
+
+#include <danji/vfx/effect.h>
+
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+namespace danji::vfx {
+
+class SakuraPetalEffect final : public IEffect {
+public:
+    static constexpr std::string_view kTypeId             = "danji.sakura_petals";
+    static constexpr std::uint32_t    kMaxParticlesHigh   = 256;
+    static constexpr std::uint32_t    kMaxParticlesMedium = 128;
+    static constexpr std::uint32_t    kMaxParticlesLow    = 48;
+
+    [[nodiscard]] static EffectDescriptor descriptor();
+
+    [[nodiscard]] std::string_view       typeId() const noexcept override { return kTypeId; }
+    [[nodiscard]] std::vector<ParamSpec> parameters() const override;
+
+    Result<void> prepare(ID3D11Device5& device, Size2D outputSize) override;
+    Result<void> resize(ID3D11Device5& device, Size2D outputSize) override;
+    void         reset() noexcept override;
+    void         render(const EffectRenderContext& ctx) override;
+    void         release() noexcept override;
+
+private:
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader>       computeShader_;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader>        vertexShader_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader>         pixelShader_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer>              paramsCb_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer>              petalBuffer_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> petalUav_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>  petalSrv_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState>          blendState_;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState>     rasterState_;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState>   depthState_;
+
+    Size2D        outputSize_{};
+    float         elapsedSeconds_        = 0.f;
+    std::uint64_t lastTriggerGeneration_ = 0;
+    bool          needsReset_            = true;
+    bool          prepared_              = false;
+};
+
+}  // namespace danji::vfx

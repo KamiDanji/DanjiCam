@@ -39,37 +39,103 @@ Window {
                 viewModel: root.viewModel
             }
 
-            // Main workspace: Center (Live Preview + Effect Quick-Access) + Right (Active Layers & Inspector)
+            // Main workspace switched by SidebarNav (studio, effects, layers, presets, assets, settings).
             Item {
                 width: parent.width - 76
                 height: parent.height
 
+                // 1. Studio / Effects / Layers live composition workspace
                 Row {
+                    visible: root.viewModel.activeNav === "studio"
+                             || root.viewModel.activeNav === "effects"
+                             || root.viewModel.activeNav === "layers"
                     anchors.fill: parent
                     anchors.margins: 12
                     spacing: 12
 
                     Column {
-                        width: parent.width - 352
+                        width: root.viewModel.activeNav === "layers"
+                               ? parent.width - 432
+                               : parent.width - 352
                         height: parent.height
                         spacing: 12
 
                         PreviewCanvas {
                             width: parent.width
-                            height: parent.height - 208
+                            height: root.viewModel.activeNav === "effects"
+                                    ? parent.height - 272
+                                    : parent.height - 208
                             viewModel: root.viewModel
                         }
 
                         EffectLibraryPanel {
                             width: parent.width
+                            height: root.viewModel.activeNav === "effects" ? 260 : 196
                             viewModel: root.viewModel
                         }
                     }
 
                     ActiveLayersPanel {
+                        width: root.viewModel.activeNav === "layers" ? 420 : 340
                         height: parent.height
                         viewModel: root.viewModel
                     }
+                }
+
+                // 2. Gesture Mappings view (FR-10, FR-12; excludes Emergency Clean per ADR-0010)
+                Row {
+                    visible: root.viewModel.activeNav === "gestures"
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 12
+
+                    GesturesView {
+                        width: parent.width * 0.56
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+
+                    PreviewCanvas {
+                        width: parent.width - parent.width * 0.56 - 12
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+                }
+
+                // 3. Presets view (with live preview alongside)
+                Row {
+                    visible: root.viewModel.activeNav === "presets"
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 12
+
+                    PresetsView {
+                        width: parent.width * 0.56
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+
+                    PreviewCanvas {
+                        width: parent.width - parent.width * 0.56 - 12
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+                }
+
+                // 3. Custom Asset Importer view (FR-13)
+                AssetsView {
+                    visible: root.viewModel.activeNav === "assets"
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    viewModel: root.viewModel
+                }
+
+                // 4. Camera & Emergency Hotkey Settings view (FR-06, FR-07, EM-03)
+                SettingsView {
+                    visible: root.viewModel.activeNav === "settings"
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    viewModel: root.viewModel
                 }
             }
         }

@@ -2,6 +2,8 @@
 #include "studio_view_model.h"
 
 #include <QColor>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QMetaObject>
 #include <QThread>
 
@@ -110,11 +112,14 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
     }
 
     // Load initial engine snapshots before subscribing.
-    status_     = controller_.status();
-    layerStack_ = controller_.layerStack();
+    status_            = controller_.status();
+    layerStack_        = controller_.layerStack();
+    availableGestures_ = controller_.availableGestures();
+    gestureMappings_   = controller_.gestureMappings();
     if (!layerStack_.layers.empty()) {
         selectedLayerId_ = QString::fromStdString(layerStack_.layers.back().id);
     }
+    seedPresetsAndAssets();
 
     // Subscribe to engine callbacks; marshal cross-thread notifications onto the GUI thread.
     statusSub_ = controller_.onStatusChanged([this](const app::EngineStatus& snap) {
@@ -547,6 +552,435 @@ const vfx::Layer* StudioViewModel::findLayer(const QString& layerId) const {
 void StudioViewModel::commitLayerStack(vfx::LayerStack nextStack) {
     // Engine is the source of truth; onLayerStackChanged updates our local snapshot.
     controller_.setLayerStack(std::move(nextStack));
+}
+
+vfx::Layer StudioViewModel::makeDefaultLayer(std::string_view typeId) {
+    vfx::Layer layer;
+    layer.id         = "layer_" + std::to_string(nextLayerNum_++);
+    layer.effectType = std::string(typeId);
+    layer.enabled    = true;
+    layer.opacity    = 1.f;
+    if (const auto* desc = findDescriptor(typeId)) {
+        layer.blend  = desc->defaultBlend;
+        layer.anchor = desc->defaultAnchor;
+        for (const auto& spec : desc->parameters) {
+            layer.params.emplace(spec.id, spec.defaultValue);
+        }
+    }
+    return layer;
+}
+
+void StudioViewModel::seedPresetsAndAssets() {
+    auto buildStack = [this](std::initializer_list<std::string_view> types) {
+        vfx::LayerStack st;
+        for (auto t : types) {
+            st.layers.push_back(makeDefaultLayer(t));
+        }
+        return st;
+    };
+
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.romantic_hearts"),
+        .name        = QStringLiteral("Romantic Hearts"),
+        .description = QStringLiteral("Dreamy bloom layered with glowing anime heart particles."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.soft_bloom", "danji.heart_particles"}),
+    });
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.sakura_breeze"),
+        .name        = QStringLiteral("Sakura Breeze"),
+        .description = QStringLiteral("Drifting cherry blossom petals with warm bloom and starlight sparkles."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.soft_bloom", "danji.sakura_petals", "danji.starlight_sparkle"}),
+    });
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.power_up"),
+        .name        = QStringLiteral("Anime Power-Up"),
+        .description = QStringLiteral("Silhouette energy aura paired with dynamic manga speedlines."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.neon_aura", "danji.speedlines"}),
+    });
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.clean_studio"),
+        .name        = QStringLiteral("Clean Studio"),
+        .description = QStringLiteral("Empty layer stack for natural camera output."),
+        .builtin     = true,
+        .stack       = vfx::LayerStack{},
+    });
+
+    assets_.push_back(AssetEntry{
+        .id         = QStringLiteral("builtin.heart_sdf"),
+        .name       = QStringLiteral("Anime Heart (Procedural SDF)"),
+        .format     = QStringLiteral("HLSL"),
+        .dimensions = QStringLiteral("Resolution Independent"),
+        .sizeKb     = 4,
+        .builtin    = true,
+    });
+    assets_.push_back(AssetEntry{
+        .id         = QStringLiteral("builtin.sakura_sdf"),
+        .name       = QStringLiteral("Sakura Petal (Procedural SDF)"),
+        .format     = QStringLiteral("HLSL"),
+        .dimensions = QStringLiteral("Resolution Independent"),
+        .sizeKb     = 4,
+        .builtin    = true,
+    });
+}
+
+QVariantList StudioViewModel::presets() const {
+    QVariantList out;
+    for (const auto& p : presets_) {
+        QVariantMap row;
+        row[QStringLiteral("id")]          = p.id;
+        row[QStringLiteral("name")]        = p.name;
+        row[QStringLiteral("description")] = p.description;
+        row[QStringLiteral("builtin")]     = p.builtin;
+        row[QStringLiteral("layerCount")]  = static_cast<int>(p.stack.layers.size());
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::importedAssets() const {
+    QVariantList out;
+    for (const auto& a : assets_) {
+        QVariantMap row;
+        row[QStringLiteral("id")]         = a.id;
+        row[QStringLiteral("name")]       = a.name;
+        row[QStringLiteral("format")]     = a.format;
+        row[QStringLiteral("dimensions")] = a.dimensions;
+        row[QStringLiteral("sizeKb")]     = a.sizeKb;
+        row[QStringLiteral("builtin")]    = a.builtin;
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::availableCameras() const {
+    QVariantList out;
+    for (const auto& cam : controller_.cameras()) {
+        QVariantMap row;
+        row[QStringLiteral("symbolicLink")] = QString::fromStdWString(cam.symbolicLink);
+        row[QStringLiteral("friendlyName")] = QString::fromStdWString(cam.friendlyName);
+        row[QStringLiteral("isLogitech")]   = cam.isLogitech();
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::availableCameraModes() const {
+    QVariantList out;
+    const auto modes = controller_.cameraModes();
+    for (std::size_t i = 0; i < modes.size(); ++i) {
+        const auto& m = modes[i];
+        QVariantMap row;
+        row[QStringLiteral("index")] = static_cast<int>(i);
+        row[QStringLiteral("label")] = QStringLiteral("%1x%2 @ %3 fps")
+                                           .arg(m.size.width)
+                                           .arg(m.size.height)
+                                           .arg(std::lround(m.rate.fps()));
+        row[QStringLiteral("selected")] = status_.cameraMode.has_value() && (*status_.cameraMode == m);
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::cameraControls() const {
+    struct ControlDef {
+        capture::CameraControl id;
+        const char*            key;
+        const char*            label;
+        bool                   isToggle;
+    };
+    static constexpr ControlDef kDefs[] = {
+        {capture::CameraControl::ExposureAuto, "ExposureAuto", "Auto Exposure", true},
+        {capture::CameraControl::Exposure, "Exposure", "Exposure", false},
+        {capture::CameraControl::WhiteBalanceAuto, "WhiteBalanceAuto", "Auto White Balance", true},
+        {capture::CameraControl::WhiteBalance, "WhiteBalance", "White Balance (K)", false},
+        {capture::CameraControl::Brightness, "Brightness", "Brightness", false},
+        {capture::CameraControl::Contrast, "Contrast", "Contrast", false},
+    };
+
+    QVariantList out;
+    for (const auto& def : kDefs) {
+        const auto range = controller_.cameraControlRange(def.id);
+        if (!range) continue;
+        const auto val = controller_.cameraControl(def.id);
+        QVariantMap row;
+        row[QStringLiteral("key")]      = QString::fromLatin1(def.key);
+        row[QStringLiteral("label")]    = QString::fromLatin1(def.label);
+        row[QStringLiteral("isToggle")] = def.isToggle;
+        row[QStringLiteral("min")]      = range->min;
+        row[QStringLiteral("max")]      = range->max;
+        row[QStringLiteral("step")]     = range->step;
+        row[QStringLiteral("value")]    = val ? *val : range->defaultValue;
+        out.append(row);
+    }
+    return out;
+}
+
+void StudioViewModel::applyPreset(const QString& presetId) {
+    for (const auto& p : presets_) {
+        if (p.id == presetId) {
+            // Re-assign fresh layer IDs so effects initialize cleanly.
+            vfx::LayerStack copy = p.stack;
+            for (auto& layer : copy.layers) {
+                layer.id = "layer_" + std::to_string(nextLayerNum_++);
+            }
+            commitLayerStack(std::move(copy));
+            return;
+        }
+    }
+}
+
+void StudioViewModel::saveCurrentAsPreset(const QString& name) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) return;
+
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("user.preset_%1").arg(nextPresetNum_++),
+        .name        = trimmed,
+        .description = QStringLiteral("Custom saved stack (%1 layers).").arg(layerStack_.layers.size()),
+        .builtin     = false,
+        .stack       = layerStack_,
+    });
+    emit presetsChanged();
+}
+
+void StudioViewModel::deletePreset(const QString& presetId) {
+    const auto it = std::ranges::find_if(
+        presets_, [&presetId](const PresetEntry& p) { return p.id == presetId && !p.builtin; });
+    if (it == presets_.end()) return;
+    presets_.erase(it);
+    emit presetsChanged();
+}
+
+bool StudioViewModel::importAssetFromPath(const QString& filePath) {
+    assetImportError_.clear();
+    const QString cleaned = filePath.trimmed();
+    if (cleaned.isEmpty()) {
+        assetImportError_ = QStringLiteral("Enter a local image file path (PNG, JPG, WebP, or DDS).");
+        emit assetsChanged();
+        return false;
+    }
+
+    const QFileInfo fi(cleaned);
+    if (!fi.exists() || !fi.isFile()) {
+        assetImportError_ = QStringLiteral("File not found: %1").arg(cleaned);
+        emit assetsChanged();
+        return false;
+    }
+
+    const QString ext = fi.suffix().toLower();
+    static const QStringList kAllowedExts = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("webp"), QStringLiteral("dds")};
+    if (!kAllowedExts.contains(ext)) {
+        assetImportError_ =
+            QStringLiteral("Unsupported format '.%1'. Allowed: PNG, JPG, WebP, DDS.").arg(ext);
+        emit assetsChanged();
+        return false;
+    }
+
+    constexpr qint64 kMaxBytes = 16LL * 1024LL * 1024LL;
+    if (fi.size() <= 0 || fi.size() > kMaxBytes) {
+        assetImportError_ = QStringLiteral("Asset must be between 1 B and 16 MB.");
+        emit assetsChanged();
+        return false;
+    }
+
+    QString dims = QStringLiteral("GPU Texture");
+    if (ext != QStringLiteral("dds")) {
+        QImageReader reader(cleaned);
+        const QSize sz = reader.size();
+        if (!sz.isValid() || sz.width() <= 0 || sz.height() <= 0 ||
+            sz.width() > 4096 || sz.height() > 4096) {
+            assetImportError_ = QStringLiteral("Image dimensions must be valid and <= 4096x4096.");
+            emit assetsChanged();
+            return false;
+        }
+        dims = QStringLiteral("%1x%2").arg(sz.width()).arg(sz.height());
+    }
+
+    assets_.push_back(AssetEntry{
+        .id         = QStringLiteral("user.asset_%1").arg(nextAssetNum_++),
+        .name       = fi.fileName(),
+        .format     = ext.toUpper(),
+        .dimensions = dims,
+        .sizeKb     = std::max(1, static_cast<int>((fi.size() + 1023) / 1024)),
+        .builtin    = false,
+    });
+    emit assetsChanged();
+    return true;
+}
+
+void StudioViewModel::removeAsset(const QString& assetId) {
+    const auto it = std::ranges::find_if(
+        assets_, [&assetId](const AssetEntry& a) { return a.id == assetId && !a.builtin; });
+    if (it == assets_.end()) return;
+    assets_.erase(it);
+    emit assetsChanged();
+}
+
+void StudioViewModel::selectCamera(const QString& symbolicLink) {
+    (void)controller_.selectCamera(symbolicLink.toStdWString());
+    emit statusChanged();
+}
+
+void StudioViewModel::selectCameraMode(int modeIndex) {
+    const auto modes = controller_.cameraModes();
+    if (modeIndex < 0 || static_cast<std::size_t>(modeIndex) >= modes.size()) return;
+    (void)controller_.setCameraMode(modes[static_cast<std::size_t>(modeIndex)]);
+}
+
+void StudioViewModel::setCameraControl(const QString& controlName, int value) {
+    capture::CameraControl ctrl = capture::CameraControl::Brightness;
+    if (controlName == QStringLiteral("ExposureAuto")) ctrl = capture::CameraControl::ExposureAuto;
+    else if (controlName == QStringLiteral("Exposure")) ctrl = capture::CameraControl::Exposure;
+    else if (controlName == QStringLiteral("WhiteBalanceAuto")) ctrl = capture::CameraControl::WhiteBalanceAuto;
+    else if (controlName == QStringLiteral("WhiteBalance")) ctrl = capture::CameraControl::WhiteBalance;
+    else if (controlName == QStringLiteral("Brightness")) ctrl = capture::CameraControl::Brightness;
+    else if (controlName == QStringLiteral("Contrast")) ctrl = capture::CameraControl::Contrast;
+    else return;
+
+    (void)controller_.setCameraControl(ctrl, value);
+    emit statusChanged();
+}
+
+void StudioViewModel::setEmergencyHotkeyPreset(const QString& displayText, int modifiers,
+                                               int virtualKey) {
+    app::HotkeyBinding binding{
+        .modifiers  = static_cast<std::uint32_t>(modifiers),
+        .virtualKey = static_cast<std::uint32_t>(virtualKey),
+    };
+    if (controller_.setEmergencyHotkey(binding).has_value()) {
+        status_.emergencyHotkeyDisplay = displayText.toStdString();
+        emit statusChanged();
+    }
+}
+
+QVariantList StudioViewModel::availableGestures() const {
+    QVariantList out;
+    for (const auto& g : availableGestures_) {
+        QVariantMap row;
+        row[QStringLiteral("id")]          = QString::fromStdString(g.id.value);
+        row[QStringLiteral("displayName")] = QString::fromStdString(g.displayName);
+        row[QStringLiteral("description")] = QString::fromStdString(g.description);
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::gestureMappings() const {
+    auto phaseToString = [](gesture::GesturePhase ph) {
+        switch (ph) {
+            case gesture::GesturePhase::Begin: return QStringLiteral("Begin");
+            case gesture::GesturePhase::Hold: return QStringLiteral("Hold");
+            case gesture::GesturePhase::End: return QStringLiteral("End");
+        }
+        return QStringLiteral("Begin");
+    };
+
+    auto gestureDisplayName = [this](const std::string& id) {
+        for (const auto& g : availableGestures_) {
+            if (g.id.value == id) return QString::fromStdString(g.displayName);
+        }
+        return QString::fromStdString(id);
+    };
+
+    QVariantList out;
+    for (std::size_t i = 0; i < gestureMappings_.size(); ++i) {
+        const auto& m = gestureMappings_[i];
+        QVariantMap row;
+        row[QStringLiteral("index")]         = static_cast<int>(i);
+        row[QStringLiteral("gestureId")]     = QString::fromStdString(m.gesture.value);
+        row[QStringLiteral("gestureName")]   = gestureDisplayName(m.gesture.value);
+        row[QStringLiteral("phase")]         = phaseToString(m.phase);
+        row[QStringLiteral("minConfidence")] = static_cast<double>(m.minConfidence);
+        row[QStringLiteral("cooldownMs")] =
+            static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m.cooldown).count());
+
+        if (const auto* trig = std::get_if<gesture::TriggerEffect>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("TriggerEffect");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Trigger Effect (%1)").arg(QString::fromStdString(trig->layerId));
+        } else if (const auto* tog = std::get_if<gesture::ToggleLayer>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("ToggleLayer");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Toggle Layer (%1)").arg(QString::fromStdString(tog->layerId));
+        } else if (std::holds_alternative<gesture::Disappear>(m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("Disappear");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Disappear (Persistent)");
+        } else if (std::holds_alternative<gesture::Reappear>(m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("Reappear");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Reappear");
+        } else if (const auto* sw = std::get_if<gesture::SwitchPreset>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("SwitchPreset");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Switch Preset (%1)").arg(QString::fromStdString(sw->presetId));
+        } else {
+            row[QStringLiteral("actionType")]    = QStringLiteral("SetLayerParam");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Set Layer Param");
+        }
+        out.append(row);
+    }
+    return out;
+}
+
+bool StudioViewModel::addGestureMapping(const QString& gestureId, const QString& phase,
+                                        const QString& actionType, const QString& targetId,
+                                        double minConfidence, int cooldownMs) {
+    if (gestureId.trimmed().isEmpty()) return false;
+
+    gesture::GesturePhase ph = gesture::GesturePhase::Begin;
+    if (phase == QStringLiteral("Hold")) ph = gesture::GesturePhase::Hold;
+    else if (phase == QStringLiteral("End")) ph = gesture::GesturePhase::End;
+
+    gesture::Action action;
+    if (actionType == QStringLiteral("TriggerEffect")) {
+        action = gesture::TriggerEffect{.layerId = targetId.toStdString()};
+    } else if (actionType == QStringLiteral("ToggleLayer")) {
+        action = gesture::ToggleLayer{.layerId = targetId.toStdString()};
+    } else if (actionType == QStringLiteral("Disappear")) {
+        action = gesture::Disappear{};
+    } else if (actionType == QStringLiteral("Reappear")) {
+        action = gesture::Reappear{};
+    } else if (actionType == QStringLiteral("SwitchPreset")) {
+        action = gesture::SwitchPreset{.presetId = targetId.toStdString()};
+    } else {
+        // Explicitly rejects unsupported or disallowed actions (e.g., Emergency Clean per ADR-0010).
+        return false;
+    }
+
+    gestureMappings_.push_back(gesture::GestureMapping{
+        .gesture       = {gestureId.toStdString()},
+        .phase         = ph,
+        .minConfidence = std::clamp(static_cast<float>(minConfidence), 0.1f, 1.f),
+        .cooldown      = std::chrono::milliseconds(std::clamp(cooldownMs, 0, 10000)),
+        .action        = std::move(action),
+    });
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+    return true;
+}
+
+void StudioViewModel::removeGestureMapping(int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_.erase(gestureMappings_.begin() + index);
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+}
+
+void StudioViewModel::updateGestureMappingConfidence(int index, double minConfidence) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_[static_cast<std::size_t>(index)].minConfidence =
+        std::clamp(static_cast<float>(minConfidence), 0.1f, 1.f);
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+}
+
+void StudioViewModel::updateGestureMappingCooldown(int index, int cooldownMs) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_[static_cast<std::size_t>(index)].cooldown =
+        std::chrono::milliseconds(std::clamp(cooldownMs, 0, 10000));
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
 }
 
 }  // namespace danji::ui

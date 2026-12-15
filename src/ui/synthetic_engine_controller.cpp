@@ -75,6 +75,31 @@ SyntheticEngineController::SyntheticEngineController() {
     };
     addStarter("layer_1", "danji.soft_bloom");
     addStarter("layer_2", "danji.heart_particles");
+
+    // Seed starter gesture mappings (FR-10, FR-12; never maps Emergency Clean per ADR-0010).
+    gestureMappings_ = {
+        gesture::GestureMapping{
+            .gesture       = {"builtin.heart_hands"},
+            .phase         = gesture::GesturePhase::Begin,
+            .minConfidence = 0.75f,
+            .cooldown      = std::chrono::milliseconds(600),
+            .action        = gesture::TriggerEffect{.layerId = "layer_2"},
+        },
+        gesture::GestureMapping{
+            .gesture       = {"builtin.snap_motion"},
+            .phase         = gesture::GesturePhase::Begin,
+            .minConfidence = 0.80f,
+            .cooldown      = std::chrono::milliseconds(1000),
+            .action        = gesture::Disappear{},
+        },
+        gesture::GestureMapping{
+            .gesture       = {"builtin.open_palm"},
+            .phase         = gesture::GesturePhase::Hold,
+            .minConfidence = 0.78f,
+            .cooldown      = std::chrono::milliseconds(1000),
+            .action        = gesture::Reappear{},
+        },
+    };
 }
 
 std::vector<capture::CameraDeviceInfo> SyntheticEngineController::cameras() const {

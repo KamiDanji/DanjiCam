@@ -40,6 +40,8 @@ danji_add_test(danji_vfx_unit_tests unit
 danji_add_test(danji_vfx_gpu_tests gpu
     SOURCES
         gpu/vfx/heart_particle_effect_test.cpp
+        gpu/vfx/anime_effects_gpu_test.cpp
+        gpu/vfx/asset_store_gpu_test.cpp
     LINK danji::vfx)
 
 if(DANJI_BUILD_APP)

@@ -18,6 +18,7 @@ Rectangle {
         { id: "studio",   badge: "ST", label: "Studio" },
         { id: "effects",  badge: "FX", label: "Effects" },
         { id: "layers",   badge: "LY", label: "Layers" },
+        { id: "gestures", badge: "GS", label: "Gestures" },
         { id: "presets",  badge: "PR", label: "Presets" },
         { id: "assets",   badge: "AS", label: "Assets" },
         { id: "settings", badge: "CF", label: "Config" }

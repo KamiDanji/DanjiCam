@@ -93,5 +93,86 @@ TEST(StudioViewModelTest, SubscriptionsCancelSafelyOnViewModelDestruction) {
     EXPECT_EQ(controller.status().effectiveSource, output::OutputSource::Clean);
 }
 
+TEST(StudioViewModelTest, PresetsApplySaveAndDeleteUserPresets) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    ASSERT_GE(vm.presets().size(), 4);
+    vm.applyPreset(QStringLiteral("builtin.sakura_breeze"));
+    EXPECT_EQ(vm.layers().size(), 3);
+
+    const auto countBefore = vm.presets().size();
+    vm.saveCurrentAsPreset(QStringLiteral("My Stream Look"));
+    ASSERT_EQ(vm.presets().size(), countBefore + 1);
+
+    const QString userId = vm.presets().last().toMap().value(QStringLiteral("id")).toString();
+    vm.deletePreset(userId);
+    EXPECT_EQ(vm.presets().size(), countBefore);
+
+    // Built-in presets cannot be deleted.
+    vm.deletePreset(QStringLiteral("builtin.romantic_hearts"));
+    EXPECT_EQ(vm.presets().size(), countBefore);
+}
+
+TEST(StudioViewModelTest, AssetImporterValidatesFormatAndExistence) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    EXPECT_FALSE(vm.importAssetFromPath(QStringLiteral("")));
+    EXPECT_FALSE(vm.assetImportError().isEmpty());
+
+    EXPECT_FALSE(vm.importAssetFromPath(QStringLiteral("C:/nonexistent/file.png")));
+    EXPECT_FALSE(vm.assetImportError().isEmpty());
+}
+
+TEST(StudioViewModelTest, CameraModesControlsAndHotkeyRebindForwardToEngine) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    ASSERT_GE(vm.availableCameraModes().size(), 2);
+    vm.selectCameraMode(1);  // 3840x2160 @ 30 fps
+    ASSERT_TRUE(controller.status().cameraMode.has_value());
+    EXPECT_EQ(controller.status().cameraMode->size.width, 3840U);
+
+    vm.setCameraControl(QStringLiteral("ExposureAuto"), 0);
+    auto expAuto = controller.cameraControl(capture::CameraControl::ExposureAuto);
+    ASSERT_TRUE(expAuto.has_value());
+    EXPECT_EQ(*expAuto, 0);
+
+    vm.setEmergencyHotkeyPreset(QStringLiteral("Ctrl+Alt+9"), 3, 57);
+    EXPECT_EQ(vm.emergencyHotkeyDisplay(), QStringLiteral("Ctrl+Alt+9"));
+    EXPECT_EQ(controller.status().emergencyHotkey.virtualKey, 57U);
+}
+
+TEST(StudioViewModelTest, GestureMappingsAddUpdateRemoveAndRejectDisallowedActions) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    ASSERT_GE(vm.availableGestures().size(), 4);
+    const auto initialCount = vm.gestureMappings().size();
+    ASSERT_GE(initialCount, 3);
+
+    // Emergency Clean-Camera must never be mappable to gestures (ADR-0010, Q-05).
+    EXPECT_FALSE(vm.addGestureMapping(QStringLiteral("builtin.snap_motion"), QStringLiteral("Begin"),
+                                      QStringLiteral("EmergencyClean"), QString(), 0.8, 500));
+    EXPECT_EQ(vm.gestureMappings().size(), initialCount);
+
+    // Valid mapping forwards to EngineController::setGestureMappings.
+    EXPECT_TRUE(vm.addGestureMapping(QStringLiteral("builtin.peace_sign"), QStringLiteral("Begin"),
+                                     QStringLiteral("SwitchPreset"),
+                                     QStringLiteral("builtin.sakura_breeze"), 0.85, 750));
+    ASSERT_EQ(vm.gestureMappings().size(), initialCount + 1);
+    EXPECT_EQ(controller.gestureMappings().size(), static_cast<std::size_t>(initialCount + 1));
+
+    const int lastIdx = static_cast<int>(vm.gestureMappings().size()) - 1;
+    vm.updateGestureMappingConfidence(lastIdx, 0.90);
+    vm.updateGestureMappingCooldown(lastIdx, 1200);
+    EXPECT_NEAR(controller.gestureMappings().back().minConfidence, 0.90f, 1e-4f);
+    EXPECT_EQ(controller.gestureMappings().back().cooldown, std::chrono::milliseconds(1200));
+
+    vm.removeGestureMapping(lastIdx);
+    EXPECT_EQ(vm.gestureMappings().size(), initialCount);
+}
+
 }  // namespace
 }  // namespace danji::ui

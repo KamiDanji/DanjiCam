@@ -1,0 +1,249 @@
+import QtQuick
+
+Rectangle {
+    id: root
+    required property var viewModel
+
+    radius: Theme.radiusLg
+    color: Theme.bgPanel
+    border.color: Theme.border
+
+    readonly property var hotkeyPresets: [
+        { label: "Ctrl+Alt+0", modifiers: 3, vk: 48 },
+        { label: "Ctrl+Alt+9", modifiers: 3, vk: 57 },
+        { label: "Ctrl+Shift+0", modifiers: 6, vk: 48 }
+    ]
+
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: 16
+        contentHeight: settingsCol.implicitHeight + 24
+        clip: true
+
+        Column {
+            id: settingsCol
+            width: parent.width
+            spacing: 18
+
+            Text {
+                text: qsTr("Camera & Emergency Output Settings")
+                color: Theme.textPrimary
+                font.pixelSize: 15
+                font.bold: true
+            }
+
+            // Camera selection & capture mode
+            Rectangle {
+                width: parent.width
+                height: camCol.implicitHeight + 24
+                radius: Theme.radiusMd
+                color: Theme.bgCard
+                border.color: Theme.border
+
+                Column {
+                    id: camCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 10
+
+                    Text {
+                        text: qsTr("Camera Source & Capture Mode (FR-06, FR-07)")
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: root.viewModel.availableCameras
+                            delegate: Rectangle {
+                                required property var modelData
+                                height: 30
+                                width: camLbl.implicitWidth + 20
+                                radius: Theme.radiusSm
+                                color: Theme.cyanSoft
+                                border.color: Theme.cyan
+                                Text {
+                                    id: camLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.friendlyName
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.selectCamera(modelData.symbolicLink)
+                                }
+                            }
+                        }
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: root.viewModel.availableCameraModes
+                            delegate: Rectangle {
+                                required property var modelData
+                                height: 28
+                                width: modeLbl.implicitWidth + 18
+                                radius: Theme.radiusSm
+                                color: modelData.selected ? Theme.accentSoft : Theme.bgPanel
+                                border.color: modelData.selected ? Theme.accent : Theme.border
+                                Text {
+                                    id: modeLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: modelData.selected ? Theme.accent : Theme.textSecondary
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.selectCameraMode(modelData.index)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Camera hardware controls (Exposure / White Balance lock for Disappearance plate)
+            Rectangle {
+                width: parent.width
+                height: ctrlCol.implicitHeight + 24
+                radius: Theme.radiusMd
+                color: Theme.bgCard
+                border.color: Theme.border
+
+                Column {
+                    id: ctrlCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 10
+
+                    Text {
+                        text: qsTr("Hardware Camera Controls (Lock Auto Exposure & White Balance before Plate Capture)")
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Repeater {
+                        model: root.viewModel.cameraControls
+                        delegate: Column {
+                            required property var modelData
+                            width: ctrlCol.width
+                            spacing: 4
+
+                            Item {
+                                width: parent.width
+                                height: 20
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 11
+                                }
+                                StudioToggle {
+                                    visible: modelData.isToggle
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: modelData.value !== 0
+                                    onToggled: root.viewModel.setCameraControl(
+                                        modelData.key, modelData.value !== 0 ? 0 : 1)
+                                }
+                                Text {
+                                    visible: !modelData.isToggle
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.value.toString()
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 11
+                                }
+                            }
+
+                            StudioSlider {
+                                visible: !modelData.isToggle
+                                width: parent.width
+                                minValue: modelData.min
+                                maxValue: modelData.max
+                                step: modelData.step
+                                value: modelData.value
+                                onMoved: function(v) {
+                                    root.viewModel.setCameraControl(modelData.key, Math.round(v))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Emergency Clean-Camera Hotkey (EM-03, ADR-0011)
+            Rectangle {
+                width: parent.width
+                height: hkCol.implicitHeight + 24
+                radius: Theme.radiusMd
+                color: Theme.bgCard
+                border.color: root.viewModel.emergencyHotkeyRegistered ? Theme.border : Theme.danger
+
+                Column {
+                    id: hkCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 10
+
+                    Text {
+                        text: qsTr("Emergency Clean-Camera Global Hotkey (FR-20 / EM-03)")
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Text {
+                        text: root.viewModel.emergencyHotkeyRegistered
+                              ? qsTr("Active binding: %1 (bypasses VFX compositor immediately without stopping capture)").arg(root.viewModel.emergencyHotkeyDisplay)
+                              : qsTr("Hotkey registration conflict! Select an alternate binding below.")
+                        color: root.viewModel.emergencyHotkeyRegistered ? Theme.textSecondary : Theme.danger
+                        font.pixelSize: 11
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: root.hotkeyPresets
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool active: root.viewModel.emergencyHotkeyDisplay === modelData.label
+                                height: 28
+                                width: hkLbl.implicitWidth + 20
+                                radius: Theme.radiusSm
+                                color: active ? Theme.warningSoft : Theme.bgPanel
+                                border.color: active ? Theme.warning : Theme.border
+                                Text {
+                                    id: hkLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: active ? Theme.warning : Theme.textSecondary
+                                    font.pixelSize: 11
+                                    font.bold: active
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.setEmergencyHotkeyPreset(
+                                        modelData.label, modelData.modifiers, modelData.vk)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
