@@ -19,6 +19,7 @@ danji_add_test(danji_core_tests unit
         unit/core/latest_value_test.cpp
         unit/core/error_test.cpp
         unit/core/log_test.cpp
+        unit/core/subscription_test.cpp
     LINK danji::core)
 
 danji_add_test(danji_output_tests unit
