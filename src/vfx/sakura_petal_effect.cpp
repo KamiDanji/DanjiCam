@@ -1,8 +1,9 @@
 // Danji Cam — GPU Sakura Petals Effect implementation (Direct3D 11 + HLSL SM 5.0).
 #include "sakura_petal_effect.h"
 
-#include "generated_sakura_petals_hlsl.h"
-#include "shader_compiler.h"
+#include "sakura_petals_cs.h"
+#include "sakura_petals_ps.h"
+#include "sakura_petals_vs.h"
 #include "vfx_param_helpers.h"
 
 #include <algorithm>
@@ -73,20 +74,13 @@ Result<void> SakuraPetalEffect::prepare(ID3D11Device5& device, Size2D outputSize
     release();
     outputSize_ = outputSize;
 
-    auto cs = compileHlsl(kSakuraPetalsHlsl, "sakura_petals.hlsl", "CSMain", "cs_5_0");
-    if (!cs) return std::unexpected(cs.error());
-    auto vs = compileHlsl(kSakuraPetalsHlsl, "sakura_petals.hlsl", "VSMain", "vs_5_0");
-    if (!vs) return std::unexpected(vs.error());
-    auto ps = compileHlsl(kSakuraPetalsHlsl, "sakura_petals.hlsl", "PSMain", "ps_5_0");
-    if (!ps) return std::unexpected(ps.error());
-
-    HRESULT hr = device.CreateComputeShader((*cs)->GetBufferPointer(), (*cs)->GetBufferSize(),
+    HRESULT hr = device.CreateComputeShader(kSakuraPetalsCs, sizeof(kSakuraPetalsCs),
                                             nullptr, &computeShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreateComputeShader failed", hr); }
-    hr = device.CreateVertexShader((*vs)->GetBufferPointer(), (*vs)->GetBufferSize(),
+    hr = device.CreateVertexShader(kSakuraPetalsVs, sizeof(kSakuraPetalsVs),
                                    nullptr, &vertexShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreateVertexShader failed", hr); }
-    hr = device.CreatePixelShader((*ps)->GetBufferPointer(), (*ps)->GetBufferSize(),
+    hr = device.CreatePixelShader(kSakuraPetalsPs, sizeof(kSakuraPetalsPs),
                                   nullptr, &pixelShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreatePixelShader failed", hr); }
 

@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -24,8 +25,9 @@ struct FullscreenPassState {
     float                                           elapsedSeconds = 0.f;
     bool                                            prepared       = false;
 
-    Result<void> prepare(ID3D11Device5& device, Size2D size, std::string_view hlslSource,
-                         std::string_view sourceName, UINT cbByteWidth);
+    Result<void> prepare(ID3D11Device5& device, Size2D size,
+                         std::span<const std::uint8_t> vsBytecode,
+                         std::span<const std::uint8_t> psBytecode, UINT cbByteWidth);
     void draw(const EffectRenderContext& ctx, const void* cbData, std::size_t cbSize,
               ID3D11ShaderResourceView* psSrv0) const;
     void release() noexcept;

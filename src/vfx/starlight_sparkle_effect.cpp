@@ -1,8 +1,9 @@
 // Danji Cam — GPU Starlight Sparkles Effect implementation (Direct3D 11 + HLSL SM 5.0).
 #include "starlight_sparkle_effect.h"
 
-#include "generated_starlight_sparkles_hlsl.h"
-#include "shader_compiler.h"
+#include "starlight_sparkles_cs.h"
+#include "starlight_sparkles_ps.h"
+#include "starlight_sparkles_vs.h"
 #include "vfx_param_helpers.h"
 
 #include <algorithm>
@@ -70,20 +71,13 @@ Result<void> StarlightSparkleEffect::prepare(ID3D11Device5& device, Size2D outpu
     release();
     outputSize_ = outputSize;
 
-    auto cs = compileHlsl(kStarlightSparklesHlsl, "starlight_sparkles.hlsl", "CSMain", "cs_5_0");
-    if (!cs) return std::unexpected(cs.error());
-    auto vs = compileHlsl(kStarlightSparklesHlsl, "starlight_sparkles.hlsl", "VSMain", "vs_5_0");
-    if (!vs) return std::unexpected(vs.error());
-    auto ps = compileHlsl(kStarlightSparklesHlsl, "starlight_sparkles.hlsl", "PSMain", "ps_5_0");
-    if (!ps) return std::unexpected(ps.error());
-
-    HRESULT hr = device.CreateComputeShader((*cs)->GetBufferPointer(), (*cs)->GetBufferSize(),
+    HRESULT hr = device.CreateComputeShader(kStarlightSparklesCs, sizeof(kStarlightSparklesCs),
                                             nullptr, &computeShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreateComputeShader failed", hr); }
-    hr = device.CreateVertexShader((*vs)->GetBufferPointer(), (*vs)->GetBufferSize(),
+    hr = device.CreateVertexShader(kStarlightSparklesVs, sizeof(kStarlightSparklesVs),
                                    nullptr, &vertexShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreateVertexShader failed", hr); }
-    hr = device.CreatePixelShader((*ps)->GetBufferPointer(), (*ps)->GetBufferSize(),
+    hr = device.CreatePixelShader(kStarlightSparklesPs, sizeof(kStarlightSparklesPs),
                                   nullptr, &pixelShader_);
     if (FAILED(hr)) { release(); return makeError(ErrorCode::Platform, "CreatePixelShader failed", hr); }
 

@@ -1,46 +1,90 @@
 # Danji Cam — VFX subsystem (FR-11, FR-13, ADR-0003). Owner: Antigravity.
-# Embeds canonical HLSL files from resources/shaders/vfx/ into generated headers
-# so each .hlsl file is the single source of truth with zero runtime path fragility.
+# Compiles all built-in HLSL SM 5.0 shaders offline at build time using fxc.exe
+# into C++ bytecode headers (zero runtime d3dcompiler_47.dll dependency).
 
-function(danji_embed_hlsl var_name hlsl_filename out_header)
+option(DANJI_VFX_HOT_RELOAD
+    "Enable runtime HLSL hot-reload via D3DCompile (dev only, ADR-0003)" OFF)
+
+find_program(DANJI_FXC NAMES fxc REQUIRED)
+
+set(VFX_SHADER_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${VFX_SHADER_GEN_DIR}")
+
+set(VFX_GENERATED_SHADER_HEADERS "")
+
+function(danji_compile_hlsl hlsl_filename entry profile var_name out_header)
     set(src_path "${PROJECT_SOURCE_DIR}/resources/shaders/vfx/${hlsl_filename}")
-    set(dst_path "${CMAKE_CURRENT_BINARY_DIR}/${out_header}")
-    file(READ "${src_path}" hlsl_content)
-    file(WRITE "${dst_path}"
-"// Auto-generated from resources/shaders/vfx/${hlsl_filename} — do not edit.\n"
-"#pragma once\n"
-"#include <string_view>\n"
-"namespace danji::vfx {\n"
-"inline constexpr std::string_view ${var_name} = R\"DANJI_HLSL(\n"
-"${hlsl_content}\n"
-")DANJI_HLSL\";\n"
-"}  // namespace danji::vfx\n")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src_path}")
+    set(dst_path "${VFX_SHADER_GEN_DIR}/${out_header}")
+
+    add_custom_command(
+        OUTPUT "${dst_path}"
+        COMMAND "${DANJI_FXC}"
+            /nologo /WX
+            /T "${profile}"
+            /E "${entry}"
+            /Vn "${var_name}"
+            /Fh "${dst_path}"
+            "$<IF:$<CONFIG:Debug>,/Od;/Zi,/O3>"
+            "${src_path}"
+        DEPENDS "${src_path}"
+        COMMENT "FXC ${hlsl_filename} (${entry} / ${profile})"
+        COMMAND_EXPAND_LISTS
+        VERBATIM)
+
+    set(VFX_GENERATED_SHADER_HEADERS ${VFX_GENERATED_SHADER_HEADERS} "${dst_path}" PARENT_SCOPE)
 endfunction()
 
-danji_embed_hlsl(kHeartParticlesHlsl    heart_particles.hlsl    generated_heart_particles_hlsl.h)
-danji_embed_hlsl(kSakuraPetalsHlsl      sakura_petals.hlsl      generated_sakura_petals_hlsl.h)
-danji_embed_hlsl(kStarlightSparklesHlsl starlight_sparkles.hlsl generated_starlight_sparkles_hlsl.h)
-danji_embed_hlsl(kNeonAuraHlsl          neon_aura.hlsl          generated_neon_aura_hlsl.h)
-danji_embed_hlsl(kSpeedlinesHlsl        speedlines.hlsl         generated_speedlines_hlsl.h)
-danji_embed_hlsl(kSoftBloomHlsl         soft_bloom.hlsl         generated_soft_bloom_hlsl.h)
-danji_embed_hlsl(kCustomSpriteHlsl      custom_sprite.hlsl      generated_custom_sprite_hlsl.h)
+# Particle compute + instanced shaders
+danji_compile_hlsl(heart_particles.hlsl    CSMain cs_5_0 kHeartParticlesCs    heart_particles_cs.h)
+danji_compile_hlsl(heart_particles.hlsl    VSMain vs_5_0 kHeartParticlesVs    heart_particles_vs.h)
+danji_compile_hlsl(heart_particles.hlsl    PSMain ps_5_0 kHeartParticlesPs    heart_particles_ps.h)
+
+danji_compile_hlsl(sakura_petals.hlsl      CSMain cs_5_0 kSakuraPetalsCs      sakura_petals_cs.h)
+danji_compile_hlsl(sakura_petals.hlsl      VSMain vs_5_0 kSakuraPetalsVs      sakura_petals_vs.h)
+danji_compile_hlsl(sakura_petals.hlsl      PSMain ps_5_0 kSakuraPetalsPs      sakura_petals_ps.h)
+
+danji_compile_hlsl(starlight_sparkles.hlsl CSMain cs_5_0 kStarlightSparklesCs starlight_sparkles_cs.h)
+danji_compile_hlsl(starlight_sparkles.hlsl VSMain vs_5_0 kStarlightSparklesVs starlight_sparkles_vs.h)
+danji_compile_hlsl(starlight_sparkles.hlsl PSMain ps_5_0 kStarlightSparklesPs starlight_sparkles_ps.h)
+
+# Fullscreen pass shaders
+danji_compile_hlsl(neon_aura.hlsl          VSMain vs_5_0 kNeonAuraVs          neon_aura_vs.h)
+danji_compile_hlsl(neon_aura.hlsl          PSMain ps_5_0 kNeonAuraPs          neon_aura_ps.h)
+
+danji_compile_hlsl(speedlines.hlsl         VSMain vs_5_0 kSpeedlinesVs        speedlines_vs.h)
+danji_compile_hlsl(speedlines.hlsl         PSMain ps_5_0 kSpeedlinesPs        speedlines_ps.h)
+
+danji_compile_hlsl(soft_bloom.hlsl         VSMain vs_5_0 kSoftBloomVs         soft_bloom_vs.h)
+danji_compile_hlsl(soft_bloom.hlsl         PSMain ps_5_0 kSoftBloomPs         soft_bloom_ps.h)
+
+danji_compile_hlsl(custom_sprite.hlsl      VSMain vs_5_0 kCustomSpriteVs      custom_sprite_vs.h)
+danji_compile_hlsl(custom_sprite.hlsl      PSMain ps_5_0 kCustomSpritePs      custom_sprite_ps.h)
+
+set(VFX_SOURCES
+    ${VFX_GENERATED_SHADER_HEADERS}
+    asset_store.cpp
+    heart_particle_effect.cpp
+    sakura_petal_effect.cpp
+    starlight_sparkle_effect.cpp
+    fullscreen_anime_effects.cpp
+    effect_registry.cpp)
+
+set(VFX_LINK_LIBS
+    d3d11
+    windowscodecs
+    ole32)
+
+if(DANJI_VFX_HOT_RELOAD)
+    list(APPEND VFX_SOURCES shader_compiler.cpp)
+    list(APPEND VFX_LINK_LIBS d3dcompiler)
+endif()
 
 danji_add_subsystem(vfx
-    SOURCES
-        shader_compiler.cpp
-        asset_store.cpp
-        heart_particle_effect.cpp
-        sakura_petal_effect.cpp
-        starlight_sparkle_effect.cpp
-        fullscreen_anime_effects.cpp
-        effect_registry.cpp
-    DEPS
-        tracking
-    LINK
-        d3d11
-        d3dcompiler
-        windowscodecs
-        ole32)
+    SOURCES ${VFX_SOURCES}
+    DEPS    tracking
+    LINK    ${VFX_LINK_LIBS})
 
-target_include_directories(danji_vfx PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(danji_vfx PRIVATE "${VFX_SHADER_GEN_DIR}")
+if(DANJI_VFX_HOT_RELOAD)
+    target_compile_definitions(danji_vfx PRIVATE DANJI_VFX_HOT_RELOAD=1)
+endif()
