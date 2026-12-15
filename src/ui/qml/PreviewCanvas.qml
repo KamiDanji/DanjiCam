@@ -73,6 +73,36 @@ Item {
                     onClicked: root.viewModel.toggleDisappear()
                 }
             }
+
+            // Background plate pill for Disappearance (FR-12)
+            Rectangle {
+                height: 22
+                width: plateText.implicitWidth + 16
+                radius: 4
+                color: root.viewModel.hasBackgroundPlate ? Theme.successSoft : Theme.bgCard
+                border.color: root.viewModel.hasBackgroundPlate ? Theme.success : Theme.border
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                    id: plateText
+                    anchors.centerIn: parent
+                    text: root.viewModel.hasBackgroundPlate ? qsTr("Plate: Ready") : qsTr("Capture Plate")
+                    color: root.viewModel.hasBackgroundPlate ? Theme.success : Theme.textSecondary
+                    font.pixelSize: 10
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (root.viewModel.hasBackgroundPlate) {
+                            root.viewModel.clearBackgroundPlate()
+                        } else {
+                            root.viewModel.captureBackgroundPlate()
+                        }
+                    }
+                }
+            }
         }
 
         // Quick action buttons on top-right of stage
@@ -134,9 +164,9 @@ Item {
                     viewModel: root.viewModel
                 }
 
-                // Clean bypass banner overlay inside preview border
+                // User Emergency Clean-Camera banner (distinct from OutputFault per §7.4)
                 Rectangle {
-                    visible: root.viewModel.cleanOutput
+                    visible: root.viewModel.cleanOutput && root.viewModel.outputFaultState === "None"
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 12
@@ -152,6 +182,54 @@ Item {
                         color: "#111318"
                         font.pixelSize: 10
                         font.bold: true
+                    }
+                }
+
+                // Automatic OutputFault fallback banner (ARCHITECTURE §7.4)
+                Rectangle {
+                    visible: root.viewModel.outputFaultState !== "None"
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 12
+                    height: 28
+                    width: faultRow.implicitWidth + 18
+                    radius: 4
+                    color: "#e6ef4444"
+
+                    Row {
+                        id: faultRow
+                        anchors.centerIn: parent
+                        spacing: 8
+                        Text {
+                            text: root.viewModel.outputFaultState === "Latched"
+                                  ? qsTr("PROCESSED LATCHED TO CLEAN")
+                                  : qsTr("PROCESSED DEGRADED")
+                            color: "#ffffff"
+                            font.pixelSize: 10
+                            font.bold: true
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Rectangle {
+                            visible: root.viewModel.outputFaultState === "Latched"
+                            height: 20
+                            width: resumeTxt.implicitWidth + 12
+                            radius: 3
+                            color: "#ffffff"
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                id: resumeTxt
+                                anchors.centerIn: parent
+                                text: qsTr("Resume")
+                                color: "#111318"
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.viewModel.resumeProcessedOutput()
+                            }
+                        }
                     }
                 }
             }

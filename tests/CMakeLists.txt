@@ -42,6 +42,18 @@ danji_add_test(danji_vfx_gpu_tests gpu
         gpu/vfx/heart_particle_effect_test.cpp
     LINK danji::vfx)
 
+if(DANJI_BUILD_APP)
+    danji_add_test(danji_ui_tests unit
+        SOURCES
+            unit/ui/studio_view_model_test.cpp
+        LINK danji::ui)
+    add_custom_command(TARGET danji_ui_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_RUNTIME_DLLS:danji_ui_tests>
+            $<TARGET_FILE_DIR:danji_ui_tests>
+        COMMAND_EXPAND_LISTS)
+endif()
+
 # --- Header self-containment (M0.8): every public header compiles on its own. ---
 file(GLOB_RECURSE danji_public_headers CONFIGURE_DEPENDS
     RELATIVE "${PROJECT_SOURCE_DIR}/include"

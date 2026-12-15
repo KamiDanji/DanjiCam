@@ -1,11 +1,9 @@
 // Danji Cam — Studio UI view model (Qt 6 Quick bridge, ADR-0008).
-// Bridges danji::vfx (EffectRegistry, LayerStack) and EngineController state to QML.
+// Drives the engine exclusively through danji::app::EngineController + danji::Subscription.
 #pragma once
 
-#include <danji/compositor/compositor.h>
-#include <danji/output/output.h>
-#include <danji/vfx/effect.h>
-#include <danji/vfx/registry.h>
+#include <danji/app/engine_controller.h>
+#include <danji/core/subscription.h>
 
 #include <QObject>
 #include <QString>
@@ -15,6 +13,7 @@
 #include <QVariantMap>
 
 #include <cstdint>
+#include <vector>
 
 namespace danji::ui {
 
@@ -34,11 +33,21 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(bool virtualCameraConnected READ virtualCameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString virtualCameraStatusText READ virtualCameraStatusText NOTIFY statusChanged)
 
-    // Emergency clean-camera output switch (ARCHITECTURE §7.2: independent of presence).
+    // Output source & fault state (EM-01..04, ARCHITECTURE §7.2 & §7.4).
     Q_PROPERTY(bool cleanOutput READ cleanOutput NOTIFY statusChanged)
+    Q_PROPERTY(QString requestedSourceText READ requestedSourceText NOTIFY statusChanged)
     Q_PROPERTY(QString effectiveSourceText READ effectiveSourceText NOTIFY statusChanged)
+    Q_PROPERTY(QString outputFaultState READ outputFaultState NOTIFY statusChanged)
+    Q_PROPERTY(QString lastFaultText READ lastFaultText NOTIFY statusChanged)
+
+    // Emergency hotkey status (EM-03, ADR-0011).
+    Q_PROPERTY(bool emergencyHotkeyRegistered READ emergencyHotkeyRegistered NOTIFY statusChanged)
+    Q_PROPERTY(QString emergencyHotkeyDisplay READ emergencyHotkeyDisplay NOTIFY statusChanged)
+
+    // Disappearance state (FR-12, independent of OutputSource).
     Q_PROPERTY(bool disappeared READ disappeared NOTIFY statusChanged)
     Q_PROPERTY(QString presenceStateText READ presenceStateText NOTIFY statusChanged)
+    Q_PROPERTY(bool hasBackgroundPlate READ hasBackgroundPlate NOTIFY statusChanged)
 
     Q_PROPERTY(double outputFps READ outputFps NOTIFY telemetryChanged)
     Q_PROPERTY(double gpuFrameMs READ gpuFrameMs NOTIFY telemetryChanged)
@@ -55,7 +64,9 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantList selectedLayerParams READ selectedLayerParams NOTIFY selectedLayerChanged)
 
 public:
-    StudioViewModel(QString versionText, QString adapterName, QObject* parent = nullptr);
+    StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
+                    QObject* parent = nullptr);
+    ~StudioViewModel() override;
 
     [[nodiscard]] QString versionText() const { return versionText_; }
     [[nodiscard]] QString adapterName() const { return adapterName_; }
@@ -65,21 +76,29 @@ public:
     [[nodiscard]] QString activeNav() const { return activeNav_; }
     void                  setActiveNav(const QString& nav);
 
-    [[nodiscard]] bool    cameraConnected() const { return true; }
-    [[nodiscard]] QString cameraName() const { return QStringLiteral("Synthetic Brio 4K"); }
-    [[nodiscard]] QString cameraModeText() const { return QStringLiteral("1080p60 · Synthetic"); }
+    [[nodiscard]] bool    cameraConnected() const;
+    [[nodiscard]] QString cameraName() const { return cameraName_; }
+    [[nodiscard]] QString cameraModeText() const;
 
-    [[nodiscard]] bool    virtualCameraConnected() const { return virtualCameraConnected_; }
+    [[nodiscard]] bool    virtualCameraConnected() const { return status_.virtualCameraConnected; }
     [[nodiscard]] QString virtualCameraStatusText() const;
 
-    [[nodiscard]] bool    cleanOutput() const { return effectiveSource_ == output::OutputSource::Clean; }
+    [[nodiscard]] bool    cleanOutput() const { return status_.effectiveSource == output::OutputSource::Clean; }
+    [[nodiscard]] QString requestedSourceText() const;
     [[nodiscard]] QString effectiveSourceText() const;
-    [[nodiscard]] bool    disappeared() const { return presence_ == compositor::PresenceState::Disappeared; }
-    [[nodiscard]] QString presenceStateText() const;
+    [[nodiscard]] QString outputFaultState() const;
+    [[nodiscard]] QString lastFaultText() const { return QString::fromStdString(status_.lastFault); }
 
-    [[nodiscard]] double  outputFps() const { return outputFps_; }
-    [[nodiscard]] double  gpuFrameMs() const { return gpuFrameMs_; }
-    [[nodiscard]] QString governorLevel() const { return governorLevel_; }
+    [[nodiscard]] bool    emergencyHotkeyRegistered() const { return status_.emergencyHotkeyRegistered; }
+    [[nodiscard]] QString emergencyHotkeyDisplay() const;
+
+    [[nodiscard]] bool    disappeared() const { return status_.presence == compositor::PresenceState::Disappeared; }
+    [[nodiscard]] QString presenceStateText() const;
+    [[nodiscard]] bool    hasBackgroundPlate() const { return status_.hasBackgroundPlate; }
+
+    [[nodiscard]] double  outputFps() const { return static_cast<double>(status_.outputFps); }
+    [[nodiscard]] double  gpuFrameMs() const { return static_cast<double>(status_.gpuFrameMs); }
+    [[nodiscard]] QString governorLevel() const;
 
     [[nodiscard]] QString      searchQuery() const { return searchQuery_; }
     void                       setSearchQuery(const QString& q);
@@ -94,15 +113,17 @@ public:
     [[nodiscard]] QVariantMap  selectedLayerInfo() const;
     [[nodiscard]] QVariantList selectedLayerParams() const;
 
-    // C++ access for SyntheticPreviewItem (and future EngineController wiring).
+    // C++ access for SyntheticPreviewItem.
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
-    [[nodiscard]] std::uint64_t          triggerGeneration() const noexcept { return triggerGeneration_; }
     void                                 updateTelemetry(double fps, double frameMs);
 
-    // QML-invokable studio actions.
+    // QML-invokable studio actions (forwarded to EngineController).
     Q_INVOKABLE void toggleCleanOutput();
+    Q_INVOKABLE void resumeProcessedOutput();
     Q_INVOKABLE void toggleDisappear();
-    Q_INVOKABLE void toggleVirtualCamera();
+    Q_INVOKABLE void captureBackgroundPlate();
+    Q_INVOKABLE void clearBackgroundPlate();
+    Q_INVOKABLE void setPreviewEnabled(bool enabled);
     Q_INVOKABLE void addLayer(const QString& effectTypeId);
     Q_INVOKABLE void removeLayer(const QString& layerId);
     Q_INVOKABLE void toggleLayerEnabled(const QString& layerId);
@@ -125,33 +146,31 @@ signals:
     void burstTriggered(const QString& layerId);
 
 private:
-    vfx::Layer*       findLayer(const QString& layerId);
-    const vfx::Layer* findLayer(const QString& layerId) const;
-    void              seedDefaultLayers();
+    void                          applyStatus(const app::EngineStatus& status);
+    void                          applyLayerStack(const vfx::LayerStack& stack);
+    const vfx::EffectDescriptor*  findDescriptor(std::string_view typeId) const noexcept;
+    const vfx::Layer*             findLayer(const QString& layerId) const;
+    void                          commitLayerStack(vfx::LayerStack nextStack);
+
+    app::EngineController& controller_;
+    Subscription           statusSub_;
+    Subscription           layerStackSub_;
 
     QString versionText_;
     QString adapterName_;
-    QString rhiName_   = QStringLiteral("Direct3D 11");
-    QString activeNav_ = QStringLiteral("studio");
+    QString rhiName_    = QStringLiteral("Direct3D 11");
+    QString activeNav_  = QStringLiteral("studio");
+    QString cameraName_ = QStringLiteral("No Camera");
 
-    bool                      virtualCameraConnected_ = true;
-    output::OutputSource      requestedSource_        = output::OutputSource::Processed;
-    output::OutputSource      effectiveSource_        = output::OutputSource::Processed;
-    compositor::PresenceState presence_               = compositor::PresenceState::Visible;
-
-    double  outputFps_     = 60.0;
-    double  gpuFrameMs_    = 1.8;
-    QString governorLevel_ = QStringLiteral("High");
-
-    vfx::EffectRegistry registry_;
-    QStringList         categories_;
-    QString             searchQuery_;
-    QString             selectedCategory_ = QStringLiteral("All");
+    app::EngineStatus                 status_{};
+    std::vector<vfx::EffectDescriptor> availableEffects_;
+    QStringList                       categories_;
+    QString                           searchQuery_;
+    QString                           selectedCategory_ = QStringLiteral("All");
 
     vfx::LayerStack layerStack_;
     QString         selectedLayerId_;
-    std::uint64_t   nextLayerNum_      = 1;
-    std::uint64_t   triggerGeneration_ = 0;
+    std::uint64_t   nextLayerNum_ = 100;
 };
 
 }  // namespace danji::ui

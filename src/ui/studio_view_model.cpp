@@ -1,7 +1,9 @@
-// Danji Cam — Studio UI view model implementation.
+// Danji Cam — Studio UI view model implementation (EngineController + Subscription bridge).
 #include "studio_view_model.h"
 
 #include <QColor>
+#include <QMetaObject>
+#include <QThread>
 
 #include <algorithm>
 #include <array>
@@ -59,24 +61,14 @@ QString colorArrayToHex(const std::array<float, 4>& rgba) {
 }
 
 QVariant paramValueToVariant(const vfx::ParamValue& val, vfx::ParamHint hint) {
-    if (const auto* b = std::get_if<bool>(&val)) {
-        return *b;
-    }
-    if (const auto* i = std::get_if<std::int32_t>(&val)) {
-        return *i;
-    }
-    if (const auto* f = std::get_if<float>(&val)) {
-        return static_cast<double>(*f);
-    }
+    if (const auto* b = std::get_if<bool>(&val)) return *b;
+    if (const auto* i = std::get_if<std::int32_t>(&val)) return *i;
+    if (const auto* f = std::get_if<float>(&val)) return static_cast<double>(*f);
     if (const auto* c = std::get_if<std::array<float, 4>>(&val)) {
-        if (hint == vfx::ParamHint::Color) {
-            return colorArrayToHex(*c);
-        }
+        if (hint == vfx::ParamHint::Color) return colorArrayToHex(*c);
         return QVariantList{(*c)[0], (*c)[1], (*c)[2], (*c)[3]};
     }
-    if (const auto* s = std::get_if<std::string>(&val)) {
-        return QString::fromStdString(*s);
-    }
+    if (const auto* s = std::get_if<std::string>(&val)) return QString::fromStdString(*s);
     return {};
 }
 
@@ -91,31 +83,80 @@ QString paramWidgetType(const vfx::ParamSpec& spec) {
     return QStringLiteral("float");
 }
 
+QString outputSourceToString(output::OutputSource src) {
+    return src == output::OutputSource::Clean ? QStringLiteral("CLEAN") : QStringLiteral("PROCESSED");
+}
+
 }  // namespace
 
-StudioViewModel::StudioViewModel(QString versionText, QString adapterName, QObject* parent)
+StudioViewModel::StudioViewModel(app::EngineController& controller, QString versionText,
+                                 QString adapterName, QObject* parent)
     : QObject(parent),
+      controller_(controller),
       versionText_(std::move(versionText)),
       adapterName_(std::move(adapterName)) {
-    vfx::registerBuiltinEffects(registry_);
-
+    availableEffects_ = controller_.availableEffects();
     categories_.append(QStringLiteral("All"));
     std::set<std::string> seen;
-    for (const auto& desc : registry_.descriptors()) {
+    for (const auto& desc : availableEffects_) {
         if (!desc.category.empty() && seen.insert(desc.category).second) {
             categories_.append(QString::fromStdString(desc.category));
         }
     }
 
-    seedDefaultLayers();
-}
+    const auto cams = controller_.cameras();
+    if (!cams.empty()) {
+        cameraName_ = QString::fromStdWString(cams.front().friendlyName);
+    }
 
-void StudioViewModel::seedDefaultLayers() {
-    addLayer(QStringLiteral("danji.soft_bloom"));
-    addLayer(QStringLiteral("danji.heart_particles"));
+    // Load initial engine snapshots before subscribing.
+    status_     = controller_.status();
+    layerStack_ = controller_.layerStack();
     if (!layerStack_.layers.empty()) {
         selectedLayerId_ = QString::fromStdString(layerStack_.layers.back().id);
     }
+
+    // Subscribe to engine callbacks; marshal cross-thread notifications onto the GUI thread.
+    statusSub_ = controller_.onStatusChanged([this](const app::EngineStatus& snap) {
+        if (QThread::currentThread() == this->thread()) {
+            applyStatus(snap);
+        } else {
+            QMetaObject::invokeMethod(
+                this, [this, snap] { applyStatus(snap); }, Qt::QueuedConnection);
+        }
+    });
+
+    layerStackSub_ = controller_.onLayerStackChanged([this](const vfx::LayerStack& snap) {
+        if (QThread::currentThread() == this->thread()) {
+            applyLayerStack(snap);
+        } else {
+            QMetaObject::invokeMethod(
+                this, [this, snap] { applyLayerStack(snap); }, Qt::QueuedConnection);
+        }
+    });
+}
+
+StudioViewModel::~StudioViewModel() {
+    // Cancel engine subscriptions first so no callback runs during QObject teardown.
+    statusSub_.reset();
+    layerStackSub_.reset();
+}
+
+void StudioViewModel::applyStatus(const app::EngineStatus& status) {
+    status_ = status;
+    emit statusChanged();
+    emit telemetryChanged();
+}
+
+void StudioViewModel::applyLayerStack(const vfx::LayerStack& stack) {
+    layerStack_ = stack;
+    if (findLayer(selectedLayerId_) == nullptr) {
+        selectedLayerId_ = layerStack_.layers.empty()
+                               ? QString()
+                               : QString::fromStdString(layerStack_.layers.back().id);
+    }
+    emit layerStackChanged();
+    emit selectedLayerChanged();
 }
 
 void StudioViewModel::setRhiName(const QString& name) {
@@ -130,24 +171,63 @@ void StudioViewModel::setActiveNav(const QString& nav) {
     emit activeNavChanged();
 }
 
+bool StudioViewModel::cameraConnected() const {
+    return status_.camera == capture::CameraStatus::Running ||
+           status_.camera == capture::CameraStatus::Starting;
+}
+
+QString StudioViewModel::cameraModeText() const {
+    if (!status_.cameraMode.has_value()) {
+        return QStringLiteral("Idle");
+    }
+    const auto& m = *status_.cameraMode;
+    return QStringLiteral("%1x%2 @ %3 fps")
+        .arg(m.size.width)
+        .arg(m.size.height)
+        .arg(std::lround(m.rate.fps()));
+}
+
 QString StudioViewModel::virtualCameraStatusText() const {
-    return virtualCameraConnected_ ? QStringLiteral("Live · 1080p60 NV12")
-                                   : QStringLiteral("Standby");
+    return status_.virtualCameraConnected ? QStringLiteral("Live · 1080p60 NV12")
+                                          : QStringLiteral("Standby");
+}
+
+QString StudioViewModel::requestedSourceText() const {
+    return outputSourceToString(status_.requestedSource);
 }
 
 QString StudioViewModel::effectiveSourceText() const {
-    return effectiveSource_ == output::OutputSource::Clean ? QStringLiteral("CLEAN")
-                                                           : QStringLiteral("PROCESSED");
+    return outputSourceToString(status_.effectiveSource);
+}
+
+QString StudioViewModel::outputFaultState() const {
+    switch (status_.outputFault) {
+        case app::OutputFault::None: return QStringLiteral("None");
+        case app::OutputFault::Degraded: return QStringLiteral("Degraded");
+        case app::OutputFault::Latched: return QStringLiteral("Latched");
+    }
+    return QStringLiteral("None");
+}
+
+QString StudioViewModel::emergencyHotkeyDisplay() const {
+    return status_.emergencyHotkeyDisplay.empty()
+               ? QStringLiteral("Ctrl+Alt+0")
+               : QString::fromStdString(status_.emergencyHotkeyDisplay);
 }
 
 QString StudioViewModel::presenceStateText() const {
-    switch (presence_) {
+    switch (status_.presence) {
         case compositor::PresenceState::Visible: return QStringLiteral("Visible");
         case compositor::PresenceState::Disappearing: return QStringLiteral("Disappearing");
         case compositor::PresenceState::Disappeared: return QStringLiteral("Disappeared");
         case compositor::PresenceState::Reappearing: return QStringLiteral("Reappearing");
     }
     return QStringLiteral("Visible");
+}
+
+QString StudioViewModel::governorLevel() const {
+    return status_.governorLevel.empty() ? QStringLiteral("High")
+                                         : QString::fromStdString(status_.governorLevel);
 }
 
 void StudioViewModel::setSearchQuery(const QString& q) {
@@ -165,14 +245,12 @@ void StudioViewModel::setSelectedCategory(const QString& cat) {
 QVariantList StudioViewModel::filteredEffects() const {
     QVariantList result;
     const QString query = searchQuery_.trimmed().toLower();
-    for (const auto& desc : registry_.descriptors()) {
+    for (const auto& desc : availableEffects_) {
         const QString cat  = QString::fromStdString(desc.category);
         const QString name = QString::fromStdString(desc.displayName);
         const QString info = QString::fromStdString(desc.description);
 
-        if (selectedCategory_ != QStringLiteral("All") && cat != selectedCategory_) {
-            continue;
-        }
+        if (selectedCategory_ != QStringLiteral("All") && cat != selectedCategory_) continue;
         if (!query.isEmpty() && !name.toLower().contains(query) &&
             !info.toLower().contains(query) && !cat.toLower().contains(query)) {
             continue;
@@ -192,23 +270,22 @@ QVariantList StudioViewModel::filteredEffects() const {
 }
 
 QVariantList StudioViewModel::layers() const {
-    // Expose top-to-bottom for the UI layer stack (last element in vector renders on top).
     QVariantList result;
     for (auto it = layerStack_.layers.rbegin(); it != layerStack_.layers.rend(); ++it) {
         const auto& layer = *it;
-        const auto* desc  = registry_.findDescriptor(layer.effectType);
+        const auto* desc  = findDescriptor(layer.effectType);
 
         QVariantMap item;
-        item[QStringLiteral("id")]          = QString::fromStdString(layer.id);
-        item[QStringLiteral("effectType")]  = QString::fromStdString(layer.effectType);
-        item[QStringLiteral("displayName")] = desc ? QString::fromStdString(desc->displayName)
-                                                   : QString::fromStdString(layer.effectType);
-        item[QStringLiteral("category")]    = desc ? QString::fromStdString(desc->category)
-                                                   : QStringLiteral("Custom");
-        item[QStringLiteral("enabled")]     = layer.enabled;
-        item[QStringLiteral("opacity")]     = static_cast<double>(layer.opacity);
-        item[QStringLiteral("blendMode")]   = blendModeToString(layer.blend);
-        item[QStringLiteral("anchor")]      = anchorKindToString(layer.anchor.kind);
+        item[QStringLiteral("id")]              = QString::fromStdString(layer.id);
+        item[QStringLiteral("effectType")]      = QString::fromStdString(layer.effectType);
+        item[QStringLiteral("displayName")]     = desc ? QString::fromStdString(desc->displayName)
+                                                       : QString::fromStdString(layer.effectType);
+        item[QStringLiteral("category")]        = desc ? QString::fromStdString(desc->category)
+                                                       : QStringLiteral("Custom");
+        item[QStringLiteral("enabled")]         = layer.enabled;
+        item[QStringLiteral("opacity")]         = static_cast<double>(layer.opacity);
+        item[QStringLiteral("blendMode")]       = blendModeToString(layer.blend);
+        item[QStringLiteral("anchor")]          = anchorKindToString(layer.anchor.kind);
         item[QStringLiteral("supportsTrigger")] = desc ? desc->supportsTrigger : false;
         result.append(item);
     }
@@ -223,10 +300,9 @@ void StudioViewModel::setSelectedLayerId(const QString& id) {
 
 QVariantMap StudioViewModel::selectedLayerInfo() const {
     const auto* layer = findLayer(selectedLayerId_);
-    if (layer == nullptr) {
-        return {};
-    }
-    const auto* desc = registry_.findDescriptor(layer->effectType);
+    if (layer == nullptr) return {};
+    const auto* desc = findDescriptor(layer->effectType);
+
     QVariantMap info;
     info[QStringLiteral("id")]              = QString::fromStdString(layer->id);
     info[QStringLiteral("displayName")]     = desc ? QString::fromStdString(desc->displayName)
@@ -242,13 +318,9 @@ QVariantMap StudioViewModel::selectedLayerInfo() const {
 QVariantList StudioViewModel::selectedLayerParams() const {
     QVariantList out;
     const auto* layer = findLayer(selectedLayerId_);
-    if (layer == nullptr) {
-        return out;
-    }
-    const auto* desc = registry_.findDescriptor(layer->effectType);
-    if (desc == nullptr) {
-        return out;
-    }
+    if (layer == nullptr) return out;
+    const auto* desc = findDescriptor(layer->effectType);
+    if (desc == nullptr) return out;
 
     for (const auto& spec : desc->parameters) {
         QVariantMap row;
@@ -275,38 +347,47 @@ QVariantList StudioViewModel::selectedLayerParams() const {
 }
 
 void StudioViewModel::updateTelemetry(double fps, double frameMs) {
-    outputFps_  = fps;
-    gpuFrameMs_ = frameMs;
+    status_.outputFps  = static_cast<float>(fps);
+    status_.gpuFrameMs = static_cast<float>(frameMs);
     emit telemetryChanged();
 }
 
 void StudioViewModel::toggleCleanOutput() {
-    requestedSource_ = (requestedSource_ == output::OutputSource::Clean)
-                           ? output::OutputSource::Processed
-                           : output::OutputSource::Clean;
-    effectiveSource_ = requestedSource_;
-    emit statusChanged();
+    const auto next = (status_.requestedSource == output::OutputSource::Clean)
+                          ? output::OutputSource::Processed
+                          : output::OutputSource::Clean;
+    controller_.setOutputSource(next);
+}
+
+void StudioViewModel::resumeProcessedOutput() {
+    controller_.setOutputSource(output::OutputSource::Processed);
 }
 
 void StudioViewModel::toggleDisappear() {
-    // Strictly independent of OutputSource (ARCHITECTURE §7.2, EM-04).
-    presence_ = (presence_ == compositor::PresenceState::Disappeared)
-                    ? compositor::PresenceState::Visible
-                    : compositor::PresenceState::Disappeared;
-    emit statusChanged();
+    if (status_.presence == compositor::PresenceState::Disappeared) {
+        controller_.requestReappear();
+    } else {
+        controller_.requestDisappear();
+    }
 }
 
-void StudioViewModel::toggleVirtualCamera() {
-    virtualCameraConnected_ = !virtualCameraConnected_;
-    emit statusChanged();
+void StudioViewModel::captureBackgroundPlate() {
+    (void)controller_.captureBackgroundPlate();
+}
+
+void StudioViewModel::clearBackgroundPlate() {
+    controller_.clearBackgroundPlate();
+}
+
+void StudioViewModel::setPreviewEnabled(bool enabled) {
+    controller_.setPreviewEnabled(enabled);
 }
 
 void StudioViewModel::addLayer(const QString& effectTypeId) {
-    const auto* desc = registry_.findDescriptor(effectTypeId.toStdString());
-    if (desc == nullptr) {
-        return;
-    }
+    const auto* desc = findDescriptor(effectTypeId.toStdString());
+    if (desc == nullptr) return;
 
+    vfx::LayerStack next = layerStack_;
     vfx::Layer layer;
     layer.id         = "layer_" + std::to_string(nextLayerNum_++);
     layer.effectType = desc->typeId;
@@ -318,47 +399,42 @@ void StudioViewModel::addLayer(const QString& effectTypeId) {
         layer.params.emplace(spec.id, spec.defaultValue);
     }
 
-    const QString newId = QString::fromStdString(layer.id);
-    layerStack_.layers.push_back(std::move(layer));
-    selectedLayerId_ = newId;
-    emit layerStackChanged();
-    emit selectedLayerChanged();
+    selectedLayerId_ = QString::fromStdString(layer.id);
+    next.layers.push_back(std::move(layer));
+    commitLayerStack(std::move(next));
 }
 
 void StudioViewModel::removeLayer(const QString& layerId) {
+    vfx::LayerStack next = layerStack_;
     const std::string target = layerId.toStdString();
     const auto it = std::ranges::find_if(
-        layerStack_.layers, [&target](const vfx::Layer& l) { return l.id == target; });
-    if (it == layerStack_.layers.end()) {
-        return;
-    }
-    layerStack_.layers.erase(it);
-    if (selectedLayerId_ == layerId) {
-        selectedLayerId_ = layerStack_.layers.empty()
-                               ? QString()
-                               : QString::fromStdString(layerStack_.layers.back().id);
-        emit selectedLayerChanged();
-    }
-    emit layerStackChanged();
+        next.layers, [&target](const vfx::Layer& l) { return l.id == target; });
+    if (it == next.layers.end()) return;
+    next.layers.erase(it);
+    commitLayerStack(std::move(next));
 }
 
 void StudioViewModel::toggleLayerEnabled(const QString& layerId) {
-    auto* layer = findLayer(layerId);
-    if (layer == nullptr) return;
-    layer->enabled = !layer->enabled;
-    emit layerStackChanged();
-    if (selectedLayerId_ == layerId) emit selectedLayerChanged();
+    vfx::LayerStack next = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id == target) {
+            layer.enabled = !layer.enabled;
+            commitLayerStack(std::move(next));
+            return;
+        }
+    }
 }
 
 void StudioViewModel::moveLayer(const QString& layerId, int delta) {
-    // UI displays layers top-to-bottom, so moving "up" in UI increases vector index.
+    vfx::LayerStack next = layerStack_;
     const std::string target = layerId.toStdString();
-    for (std::size_t i = 0; i < layerStack_.layers.size(); ++i) {
-        if (layerStack_.layers[i].id == target) {
+    for (std::size_t i = 0; i < next.layers.size(); ++i) {
+        if (next.layers[i].id == target) {
             const int dst = static_cast<int>(i) - delta;
-            if (dst >= 0 && dst < static_cast<int>(layerStack_.layers.size())) {
-                std::swap(layerStack_.layers[i], layerStack_.layers[static_cast<std::size_t>(dst)]);
-                emit layerStackChanged();
+            if (dst >= 0 && dst < static_cast<int>(next.layers.size())) {
+                std::swap(next.layers[i], next.layers[static_cast<std::size_t>(dst)]);
+                commitLayerStack(std::move(next));
             }
             return;
         }
@@ -366,78 +442,96 @@ void StudioViewModel::moveLayer(const QString& layerId, int delta) {
 }
 
 void StudioViewModel::setLayerOpacity(const QString& layerId, double opacity) {
-    auto* layer = findLayer(layerId);
-    if (layer == nullptr) return;
-    layer->opacity = std::clamp(static_cast<float>(opacity), 0.f, 1.f);
-    emit layerStackChanged();
-    if (selectedLayerId_ == layerId) emit selectedLayerChanged();
+    vfx::LayerStack next = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id == target) {
+            layer.opacity = std::clamp(static_cast<float>(opacity), 0.f, 1.f);
+            commitLayerStack(std::move(next));
+            return;
+        }
+    }
 }
 
 void StudioViewModel::setLayerBlendMode(const QString& layerId, const QString& blendMode) {
-    auto* layer = findLayer(layerId);
-    if (layer == nullptr) return;
-    layer->blend = stringToBlendMode(blendMode);
-    emit layerStackChanged();
-    if (selectedLayerId_ == layerId) emit selectedLayerChanged();
+    vfx::LayerStack next = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id == target) {
+            layer.blend = stringToBlendMode(blendMode);
+            commitLayerStack(std::move(next));
+            return;
+        }
+    }
 }
 
 void StudioViewModel::setLayerAnchor(const QString& layerId, const QString& anchorKind) {
-    auto* layer = findLayer(layerId);
-    if (layer == nullptr) return;
-    layer->anchor.kind = stringToAnchorKind(anchorKind);
-    emit layerStackChanged();
-    if (selectedLayerId_ == layerId) emit selectedLayerChanged();
+    vfx::LayerStack next = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id == target) {
+            layer.anchor.kind = stringToAnchorKind(anchorKind);
+            commitLayerStack(std::move(next));
+            return;
+        }
+    }
 }
 
 void StudioViewModel::setLayerParam(const QString& layerId, const QString& paramId,
                                     const QVariant& value) {
-    auto* layer = findLayer(layerId);
-    if (layer == nullptr) return;
-    const auto* desc = registry_.findDescriptor(layer->effectType);
-    if (desc == nullptr) return;
+    vfx::LayerStack next = layerStack_;
+    const std::string target = layerId.toStdString();
+    for (auto& layer : next.layers) {
+        if (layer.id != target) continue;
+        const auto* desc = findDescriptor(layer.effectType);
+        if (desc == nullptr) return;
 
-    const std::string key = paramId.toStdString();
-    const auto specIt = std::ranges::find_if(
-        desc->parameters, [&key](const vfx::ParamSpec& s) { return s.id == key; });
-    if (specIt == desc->parameters.end()) return;
+        const std::string key = paramId.toStdString();
+        const auto specIt = std::ranges::find_if(
+            desc->parameters, [&key](const vfx::ParamSpec& s) { return s.id == key; });
+        if (specIt == desc->parameters.end()) return;
 
-    if (std::holds_alternative<bool>(specIt->defaultValue)) {
-        layer->params[key] = value.toBool();
-    } else if (specIt->hint == vfx::ParamHint::Color) {
-        const QColor c(value.toString());
-        if (c.isValid()) {
-            layer->params[key] = std::array<float, 4>{
-                static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
-                static_cast<float>(c.blueF()), 1.f};
+        if (std::holds_alternative<bool>(specIt->defaultValue)) {
+            layer.params[key] = value.toBool();
+        } else if (specIt->hint == vfx::ParamHint::Color) {
+            const QColor c(value.toString());
+            if (c.isValid()) {
+                layer.params[key] = std::array<float, 4>{
+                    static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
+                    static_cast<float>(c.blueF()), 1.f};
+            }
+        } else if (specIt->hint == vfx::ParamHint::Enum ||
+                   std::holds_alternative<std::string>(specIt->defaultValue)) {
+            layer.params[key] = value.toString().toStdString();
+        } else if (specIt->hint == vfx::ParamHint::Integer ||
+                   std::holds_alternative<std::int32_t>(specIt->defaultValue)) {
+            layer.params[key] = static_cast<std::int32_t>(std::lround(value.toDouble()));
+        } else {
+            layer.params[key] = static_cast<float>(value.toDouble());
         }
-    } else if (specIt->hint == vfx::ParamHint::Enum ||
-               std::holds_alternative<std::string>(specIt->defaultValue)) {
-        layer->params[key] = value.toString().toStdString();
-    } else if (specIt->hint == vfx::ParamHint::Integer ||
-               std::holds_alternative<std::int32_t>(specIt->defaultValue)) {
-        layer->params[key] = static_cast<std::int32_t>(std::lround(value.toDouble()));
-    } else {
-        layer->params[key] = static_cast<float>(value.toDouble());
-    }
 
-    emit layerStackChanged();
-    if (selectedLayerId_ == layerId) emit selectedLayerChanged();
+        commitLayerStack(std::move(next));
+        return;
+    }
 }
 
 void StudioViewModel::triggerEffect(const QString& layerId) {
-    ++triggerGeneration_;
+    controller_.triggerEffect(layerId.toStdString());
     emit burstTriggered(layerId);
 }
 
 void StudioViewModel::triggerAllBursts() {
-    ++triggerGeneration_;
+    for (const auto& layer : layerStack_.layers) {
+        if (layer.enabled) {
+            controller_.triggerEffect(layer.id);
+        }
+    }
     emit burstTriggered(QString());
 }
 
-vfx::Layer* StudioViewModel::findLayer(const QString& layerId) {
-    const std::string target = layerId.toStdString();
-    for (auto& layer : layerStack_.layers) {
-        if (layer.id == target) return &layer;
+const vfx::EffectDescriptor* StudioViewModel::findDescriptor(std::string_view typeId) const noexcept {
+    for (const auto& desc : availableEffects_) {
+        if (desc.typeId == typeId) return &desc;
     }
     return nullptr;
 }
@@ -448,6 +542,11 @@ const vfx::Layer* StudioViewModel::findLayer(const QString& layerId) const {
         if (layer.id == target) return &layer;
     }
     return nullptr;
+}
+
+void StudioViewModel::commitLayerStack(vfx::LayerStack nextStack) {
+    // Engine is the source of truth; onLayerStackChanged updates our local snapshot.
+    controller_.setLayerStack(std::move(nextStack));
 }
 
 }  // namespace danji::ui
