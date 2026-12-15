@@ -33,6 +33,8 @@ float halfToFloat(std::uint16_t h) noexcept {
 struct PixelStats {
     std::size_t nonFiniteCount = 0;
     std::size_t visiblePixels  = 0;
+    double      centroidX      = 0.0;
+    double      centroidY      = 0.0;
 };
 
 PixelStats inspectRgba16fTarget(ID3D11Device5& device, ID3D11DeviceContext4& immCtx,
@@ -55,6 +57,7 @@ PixelStats inspectRgba16fTarget(ID3D11Device5& device, ID3D11DeviceContext4& imm
     EXPECT_HRESULT_SUCCEEDED(immCtx.Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
 
     PixelStats stats{};
+    double     weightSum = 0.0;
     const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
     for (std::uint32_t y = 0; y < size.height; ++y) {
         const auto* row = reinterpret_cast<const std::uint16_t*>(base + y * mapped.RowPitch);
@@ -67,10 +70,18 @@ PixelStats inspectRgba16fTarget(ID3D11Device5& device, ID3D11DeviceContext4& imm
                 ++stats.nonFiniteCount;
             } else if (a > 0.01f && (r > 0.001f || g > 0.001f || b > 0.001f)) {
                 ++stats.visiblePixels;
+                const double w = static_cast<double>(a);
+                stats.centroidX += w * ((static_cast<double>(x) + 0.5) / static_cast<double>(size.width));
+                stats.centroidY += w * ((static_cast<double>(y) + 0.5) / static_cast<double>(size.height));
+                weightSum += w;
             }
         }
     }
     immCtx.Unmap(staging.Get(), 0);
+    if (weightSum > 0.0) {
+        stats.centroidX /= weightSum;
+        stats.centroidY /= weightSum;
+    }
     return stats;
 }
 
@@ -193,6 +204,147 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersPixelsAndRecoversOnWa
         effect->release();
     }
 
+    EXPECT_EQ(gpuDevice.removedReason(), S_OK);
+}
+
+TEST(AnimeEffectsGpuTest, AnchoredEffectsFollowTrackingPositionAndFallbackCleanly) {
+    auto deviceRes = gpu::GpuDevice::create({.adapter = gpu::AdapterPreference::Warp,
+                                             .debugLayer = false,
+                                             .videoSupport = false});
+    ASSERT_TRUE(deviceRes.has_value()) << deviceRes.error().message;
+    auto& gpuDevice = **deviceRes;
+
+    constexpr Size2D kSize{160, 90};
+    gpu::TexturePool pool(gpuDevice.device(), 2);
+    auto outFrame = pool.acquire(gpu::TextureDesc{.size = kSize, .format = gpu::PixelFormat::RGBA16F},
+                                 FrameId{10}, Clock::now());
+    ASSERT_TRUE(outFrame.has_value());
+
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> outRtv;
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateRenderTargetView((*outFrame)->texture.Get(), nullptr, &outRtv));
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
+    EffectRegistry registry;
+    registerBuiltinEffects(registry);
+
+    auto blush = registry.create("danji.anime_blush");
+    ASSERT_NE(blush, nullptr);
+    ASSERT_TRUE(blush->prepare(gpuDevice.device(), kSize).has_value());
+
+    const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
+    auto renderOnce = [&](IEffect& fx, const Anchor& anchor,
+                          const tracking::TrackingResult* tracking) -> PixelStats {
+        deferredCtx->ClearRenderTargetView(outRtv.Get(), clearColor);
+        EffectRenderContext ctx{};
+        ctx.context    = deferredCtx.Get();
+        ctx.target     = outRtv.Get();
+        ctx.targetSize = kSize;
+        ctx.tracking   = tracking;
+        ctx.outputTime = Clock::now();
+        ctx.deltaTime  = std::chrono::milliseconds(16);
+        ctx.frameIndex = 1;
+        ctx.quality    = QualityTier::High;
+        ctx.anchor     = anchor;
+        fx.render(ctx);
+
+        Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+        EXPECT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+        gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
+        return inspectRgba16fTarget(gpuDevice.device(), gpuDevice.immediateContext(),
+                                    *(*outFrame)->texture.Get(), kSize);
+    };
+
+    // Build a synthetic 478-point Face Mesh on the LEFT side of the frame.
+    auto makeFaceTracking = [](float cx, float cy, float rollRad) {
+        tracking::TrackingResult tr{};
+        tracking::Subject        sub{};
+        tracking::Face           face{};
+        face.landmarks.resize(478);
+        for (auto& lm : face.landmarks) {
+            lm = tracking::Landmark{.x = cx, .y = cy, .z = 0.f, .confidence = 0.95f};
+        }
+        face.landmarks[1]   = tracking::Landmark{.x = cx, .y = cy, .z = 0.f, .confidence = 0.99f};
+        face.landmarks[234] = tracking::Landmark{.x = cx - 0.12f, .y = cy, .z = 0.f, .confidence = 0.95f};
+        face.landmarks[454] = tracking::Landmark{.x = cx + 0.12f, .y = cy, .z = 0.f, .confidence = 0.95f};
+        face.roll           = rollRad;
+        sub.face            = std::move(face);
+        tr.subject          = std::move(sub);
+        return tr;
+    };
+
+    const auto leftFace  = makeFaceTracking(0.24f, 0.36f, 0.22f);
+    const auto rightFace = makeFaceTracking(0.76f, 0.58f, -0.22f);
+
+    const Anchor faceAnchor{.kind = AnchorKind::Face, .index = 0};
+    const PixelStats leftStats  = renderOnce(*blush, faceAnchor, &leftFace);
+    const PixelStats rightStats = renderOnce(*blush, faceAnchor, &rightFace);
+    const PixelStats nullStats  = renderOnce(*blush, faceAnchor, nullptr);
+
+    EXPECT_EQ(leftStats.nonFiniteCount, 0U);
+    EXPECT_EQ(rightStats.nonFiniteCount, 0U);
+    EXPECT_EQ(nullStats.nonFiniteCount, 0U);
+    EXPECT_GT(leftStats.visiblePixels, 0U);
+    EXPECT_GT(rightStats.visiblePixels, 0U);
+    EXPECT_GT(nullStats.visiblePixels, 0U);
+
+    // Centroid must track from left half to right half, and fallback near center when untracked.
+    EXPECT_LT(leftStats.centroidX, 0.38);
+    EXPECT_GT(rightStats.centroidX, 0.62);
+    EXPECT_GT(nullStats.centroidX, 0.42);
+    EXPECT_LT(nullStats.centroidX, 0.58);
+
+    blush->release();
+
+    // Verify hand-anchored particle effect falls back cleanly with null tracking and follows RightHand.
+    auto sparkles = registry.create("danji.starlight_sparkle");
+    ASSERT_NE(sparkles, nullptr);
+    ASSERT_TRUE(sparkles->prepare(gpuDevice.device(), kSize).has_value());
+
+    tracking::TrackingResult handTracking{};
+    tracking::Subject        handSub{};
+    tracking::Hand           rHand{};
+    rHand.handedness = tracking::Handedness::Right;
+    for (auto& lm : rHand.landmarks) {
+        lm = tracking::Landmark{.x = 0.78f, .y = 0.40f, .z = 0.f, .confidence = 0.9f};
+    }
+    handSub.rightHand    = rHand;
+    handTracking.subject = handSub;
+
+    const Anchor handAnchor{.kind = AnchorKind::RightHand, .index = 8};
+    const PixelStats handFallback = renderOnce(*sparkles, handAnchor, nullptr);
+    EXPECT_EQ(handFallback.nonFiniteCount, 0U);
+
+    // Run 3 frames with tracked RightHand + burst to confirm visible finite sparkles.
+    PixelStats handTracked{};
+    for (std::uint64_t f = 0; f < 3; ++f) {
+        deferredCtx->ClearRenderTargetView(outRtv.Get(), clearColor);
+        EffectRenderContext ctx{};
+        ctx.context           = deferredCtx.Get();
+        ctx.target            = outRtv.Get();
+        ctx.targetSize        = kSize;
+        ctx.tracking          = &handTracking;
+        ctx.outputTime        = Clock::now();
+        ctx.deltaTime         = std::chrono::milliseconds(16);
+        ctx.frameIndex        = f + 1;
+        ctx.triggerGeneration = 1;
+        ctx.quality           = QualityTier::High;
+        ctx.anchor            = handAnchor;
+        sparkles->render(ctx);
+
+        Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+        ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+        gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
+        handTracked = inspectRgba16fTarget(gpuDevice.device(), gpuDevice.immediateContext(),
+                                           *(*outFrame)->texture.Get(), kSize);
+    }
+    EXPECT_EQ(handTracked.nonFiniteCount, 0U);
+    EXPECT_GT(handTracked.visiblePixels, 0U);
+    EXPECT_GT(handTracked.centroidX, 0.55);
+
+    sparkles->release();
     EXPECT_EQ(gpuDevice.removedReason(), S_OK);
 }
 

@@ -8,7 +8,7 @@ cbuffer BlushParams : register(b0) {
     float  intensity;
     float  cheekSpread;
     uint   showLines;
-    float  pad0;
+    float  headRollRad;
 };
 
 struct VSOut {
@@ -44,6 +44,11 @@ float4 PSMain(VSOut input) : SV_Target {
     float aspect = targetSize.y > 0.0 ? (targetSize.x / targetSize.y) : (16.0 / 9.0);
     float2 rel = input.uv - anchorPos;
     rel.x *= aspect;
+
+    // Rotate into head-aligned space so cheek blush tilts naturally with head roll.
+    float cs = cos(-headRollRad);
+    float sn = sin(-headRollRad);
+    rel = float2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs);
 
     // Position left and right cheeks slightly below the face center.
     float2 leftCenter  = float2(-cheekSpread, 0.045);
