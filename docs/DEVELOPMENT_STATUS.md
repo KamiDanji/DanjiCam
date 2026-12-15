@@ -18,14 +18,14 @@ _Last updated: 2026-12-15_
 | M0.1 Repo hygiene | Done |
 | M0.2 CMake + presets | Done: 4 presets including `windows-msvc-debug-engine` (no Qt) |
 | M0.3 vcpkg manifest | Done: baseline `b108317a`, triplet `x64-windows-static-md` |
-| M0.4 Qt integration | Written. **Verified in CI only**, because Qt is not installed locally. |
+| M0.4 Qt integration | Done. Built in CI with Qt 6.8.3, `windeployqt` runtime deployed (Qt is not installed locally) |
 | M0.5 `danji_core` | Done: BoundedQueue, LatestValue, log facade, `Error::fromHResult` and tests |
 | M0.6 `danji_gpu` | Done: GpuDevice (hardware/WARP), TexturePool and WARP tests |
 | M0.7 `danji_output` router | Done: router tests, including concurrent toggles |
 | M0.8 Interface targets | Done: one target per subsystem. The dependency rule is enforced by DEPS and by the lint check. |
-| M0.9 App shell | Written: D3D11 RHI window with build and adapter info. **Verified in CI only.** |
+| M0.9 App shell | Done. The CI build was run on the dev machine: log shows `Qt Quick RHI: Direct3D 11`, engine adapter RTX 4070, clean exit 0 |
 | M0.10 Banned-API check | Done: `tools/check_banned_apis.ps1` plus a seeded-violation test |
-| M0.11 CI | Written: `.github/workflows/windows.yml` (Debug and Release, WARP tests, artifact) |
+| M0.11 CI | Done. Green on PR #4: Debug + Release, 33/33 tests each, release artifact. Follow-up: bump actions off Node 20 |
 | M0.12 Docs | Done: `docs/development/BUILDING.md`, API docs, this page |
 | Local verification (engine preset) | 33/33 tests pass: 20 unit, 9 gpu (WARP), 4 lint |
 
