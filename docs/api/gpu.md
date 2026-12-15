@@ -18,4 +18,15 @@
 - `texturesCreated()` lets tests assert zero creations in steady state. `trim()` releases idle textures. Frames may outlive the pool object.
 - Thread-safe. The `GpuFrame` control block is still a small heap allocation per acquire. GPU resources are never created in steady state.
 
-Planned for M1: `ColorConverter` (NV12/YUY2/BGRA → RGBA16F, RGBA16F → NV12 BT.709).
+- Every pooled texture gets its views once, recycled with it: `srv`/`rtv` when the bind flags allow, and for NV12 one view per plane (`srv`/`rtv` = Y as R8, `srvUV`/`rtvUV` = chroma as R8G8). Consumers no longer create views per frame (P2).
+
+## CpuNv12Frame (`cpu_frame.h`)
+- An NV12 image in system memory with id, capture time, size, one pitch for both planes, and its colour encoding (`YuvMatrix` BT.601/BT.709, `fullRange`). `capture::CameraFrame` is this type. The Brio reports BT.601 full range at 1080p.
+
+## ColorConverter (`color_converter.h`)
+- Full-screen-triangle passes on the context passed in. Shaders are compiled offline by fxc (`resources/shaders/gpu/color.hlsl`). No allocation or resource creation per call.
+- `nv12ToRgb`: NV12 planes to linear RGB, honouring the matrix and range, scaled with `ScaleMode::Fill` (crop) or `Fit` (bars). Minification of 1.5x or more takes 4 bilinear taps per pixel.
+- `blit`: linear RGB to any target, scaled. An `_SRGB` target encodes on write.
+- `rgbToNv12`: linear RGB to BT.709 limited-range NV12 (Y pass, then a half-size chroma pass).
+- `drawUnavailable`: the "camera unavailable" frame.
+- Pure helpers, unit-tested: `scaleRect(src, dst, mode)` and `yuvCoefficients(matrix, fullRange)`.

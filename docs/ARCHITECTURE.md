@@ -133,7 +133,8 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 ### 4.8 Output (`danji::output`) — FR-08, FR-14, FR-20
 - Responsibility: select Clean or Processed (§7), convert to the sink format (NV12 1080p), pace at 60 Hz, and fan out to sinks (virtual camera, preview).
 - `OutputRouter` holds the atomic `OutputSource` selection. It is the only place the selection is read.
-- `IVideoSink`: `VirtualCameraSink` (M4; transport proven in P3), `PreviewSink` (shared texture to the Qt preview), `NullSink`/`CaptureSink` (tests).
+- `OutputEngine` (M1) owns the output thread: it uploads the newest camera frame, converts it to the working format at the output size (the Clean frame), shows the "camera unavailable" frame after 1 s without camera frames, reads the router once per tick and pushes to the sinks. Contract: `docs/api/output.md`.
+- `IVideoSink`: `VirtualCameraSink` (M4; transport proven in P3), `PreviewSink` (M1: 3 shared sRGB slots plus a fence for the Qt preview), test recorders. Sinks receive the working-format frame and convert to their own format.
 
 ### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. ADR-0005 accepted after P3 and P4
 - `danjicam_vcam.dll`: a COM media source (`IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl`, `IMFGetService`) that is registered in HKLM and activated by the Frame Server once `danjicam.exe` calls `MFCreateVirtualCamera(... MFVirtualCameraLifetime_System ...)` and `Start()`. **System lifetime is required (P3):** a Session-lifetime camera is removed when the app exits, and open clients fail with `MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED` instead of seeing the offline frame.
