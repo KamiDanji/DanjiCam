@@ -1,5 +1,6 @@
 // Danji Cam — application entry point and composition root (ADR-0008).
 // Loads the Qt 6 Quick Studio UI (DanjiCam.Studio) on the Direct3D 11 RHI.
+#include <danji/app/engine.h>
 #include <danji/core/log.h>
 #include <danji/gpu/gpu_device.h>
 
@@ -17,6 +18,7 @@
 #include <QVariantMap>
 
 #include <filesystem>
+#include <memory>
 
 Q_IMPORT_QML_PLUGIN(DanjiCam_StudioPlugin)
 
@@ -30,12 +32,15 @@ std::filesystem::path logFilePath() {
     return ec ? std::filesystem::path{} : path / "logs" / "danjicam.log";
 }
 
-QString describeEngineAdapter() {
 #ifdef NDEBUG
-    constexpr bool kDebugLayer = false;
+constexpr bool kDebugBuild = false;
 #else
-    constexpr bool kDebugLayer = true;
+constexpr bool kDebugBuild = true;
 #endif
+
+// The engine's GPU device: the high-performance adapter, WARP if there is none.
+std::unique_ptr<danji::gpu::GpuDevice> createEngineDevice(QString& adapterName) {
+    constexpr bool kDebugLayer = kDebugBuild;
     auto device = danji::gpu::GpuDevice::create(
         {.adapter = danji::gpu::AdapterPreference::HighPerformance, .debugLayer = kDebugLayer});
     if (!device) {
@@ -45,7 +50,8 @@ QString describeEngineAdapter() {
     }
     if (!device) {
         danji::log::error("Engine GPU device unavailable: {}", device.error().message);
-        return QStringLiteral("unavailable");
+        adapterName = QStringLiteral("unavailable");
+        return nullptr;
     }
     const auto& adapter = (*device)->adapter();
     const QString name = QString::fromStdWString(adapter.description);
@@ -53,7 +59,34 @@ QString describeEngineAdapter() {
                      name.toStdString(), adapter.vendorId,
                      adapter.dedicatedVideoMemory / (1024 * 1024),
                      adapter.software ? ", software" : "");
-    return name;
+    adapterName = name;
+    return std::move(*device);
+}
+
+bool hasArg(int argc, char* argv[], const char* name) {
+    for (int i = 1; i < argc; ++i) {
+        if (QString::fromLocal8Bit(argv[i]) == QLatin1String(name)) return true;
+    }
+    return false;
+}
+
+// The real engine, or the UI's synthetic controller with --synthetic or when
+// the engine cannot be built.
+std::unique_ptr<danji::app::EngineController> createController(int argc, char* argv[], QString& adapterName) {
+    auto device = createEngineDevice(adapterName);
+    if (hasArg(argc, argv, "--synthetic")) {
+        danji::log::info("--synthetic: using the synthetic engine controller");
+        return std::make_unique<danji::ui::SyntheticEngineController>();
+    }
+    if (device) {
+        danji::app::EngineOptions options;
+        options.syntheticCamera = kDebugBuild || hasArg(argc, argv, "--test-camera");
+        auto engine = danji::app::createEngine(std::move(device), options);
+        if (engine) return std::move(*engine);
+        danji::log::error("Engine failed to start: {}", engine.error().message);
+    }
+    danji::log::warn("Falling back to the synthetic engine controller");
+    return std::make_unique<danji::ui::SyntheticEngineController>();
 }
 
 const char* graphicsApiName(QSGRendererInterface::GraphicsApi api) {
@@ -76,26 +109,15 @@ QString parseScreenshotArg(int argc, char* argv[]) {
     return {};
 }
 
-}  // namespace
-
-int main(int argc, char* argv[]) {
-    // ADR-0003 / ADR-0008: the UI renders through Qt's D3D11 RHI.
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
-
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setOrganizationName(QStringLiteral("DanjiCam"));
-    QGuiApplication::setApplicationName(QStringLiteral("Danji Cam"));
-    QGuiApplication::setApplicationVersion(QStringLiteral(DANJI_VERSION_STRING));
-
-    danji::log::init({.level = danji::log::Level::Info, .file = logFilePath()});
-    danji::log::info("Danji Cam {} starting", DANJI_VERSION_STRING);
-
-    const QString adapterName = describeEngineAdapter();
+// Builds the engine, the view model and the QML scene, and runs the event loop.
+// Everything here, the engine included, is destroyed before main() shuts the log down.
+int runStudio(int argc, char* argv[]) {
+    QString adapterName;
+    const auto controller = createController(argc, argv, adapterName);
     const QString screenshotPath = parseScreenshotArg(argc, argv);
 
     danji::ui::registerQmlTypes();
-    danji::ui::SyntheticEngineController controller;
-    danji::ui::StudioViewModel viewModel(controller, QStringLiteral(DANJI_VERSION_STRING),
+    danji::ui::StudioViewModel viewModel(*controller, QStringLiteral(DANJI_VERSION_STRING),
                                          adapterName);
 
     QQmlApplicationEngine engine;
@@ -103,7 +125,7 @@ int main(int argc, char* argv[]) {
         {QStringLiteral("viewModel"), QVariant::fromValue<QObject*>(&viewModel)},
     });
     QObject::connect(
-        &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+        &engine, &QQmlApplicationEngine::objectCreationFailed, QCoreApplication::instance(),
         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("DanjiCam.Studio", "StudioWindow");
 
@@ -111,7 +133,6 @@ int main(int argc, char* argv[]) {
         engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst());
     if (window == nullptr) {
         danji::log::critical("StudioWindow.qml did not create a window");
-        danji::log::shutdown();
         return 1;
     }
     // Connect before show(): on Windows the scene graph can initialize
@@ -128,7 +149,13 @@ int main(int argc, char* argv[]) {
     window->show();
 
     if (!screenshotPath.isEmpty()) {
-        QTimer::singleShot(1100, window, [window, screenshotPath] {
+        int delayMs = 1100;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--screenshot-delay")) {
+                delayMs = QString::fromLocal8Bit(argv[i + 1]).toInt();
+            }
+        }
+        QTimer::singleShot(delayMs, window, [window, screenshotPath] {
             const QImage img = window->grabWindow();
             if (!img.save(screenshotPath)) {
                 danji::log::error("Failed to save screenshot to {}", screenshotPath.toStdString());
@@ -139,7 +166,24 @@ int main(int argc, char* argv[]) {
         });
     }
 
-    const int code = QGuiApplication::exec();
+    return QGuiApplication::exec();
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    // ADR-0003 / ADR-0008: the UI renders through Qt's D3D11 RHI.
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setOrganizationName(QStringLiteral("DanjiCam"));
+    QGuiApplication::setApplicationName(QStringLiteral("Danji Cam"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(DANJI_VERSION_STRING));
+
+    danji::log::init({.level = danji::log::Level::Info, .file = logFilePath()});
+    danji::log::info("Danji Cam {} starting", DANJI_VERSION_STRING);
+
+    const int code = runStudio(argc, argv);
     danji::log::info("Danji Cam exiting with code {}", code);
     danji::log::shutdown();
     return code;
