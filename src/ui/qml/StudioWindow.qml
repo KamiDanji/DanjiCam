@@ -82,7 +82,27 @@ Window {
                     }
                 }
 
-                // 2. Presets view (with live preview alongside)
+                // 2. Gesture Mappings view (FR-10, FR-12; excludes Emergency Clean per ADR-0010)
+                Row {
+                    visible: root.viewModel.activeNav === "gestures"
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 12
+
+                    GesturesView {
+                        width: parent.width * 0.56
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+
+                    PreviewCanvas {
+                        width: parent.width - parent.width * 0.56 - 12
+                        height: parent.height
+                        viewModel: root.viewModel
+                    }
+                }
+
+                // 3. Presets view (with live preview alongside)
                 Row {
                     visible: root.viewModel.activeNav === "presets"
                     anchors.fill: parent

@@ -71,6 +71,10 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantList availableCameraModes READ availableCameraModes NOTIFY statusChanged)
     Q_PROPERTY(QVariantList cameraControls READ cameraControls NOTIFY statusChanged)
 
+    // Gesture Mappings (FR-10, FR-12; excludes Emergency Clean per ADR-0010).
+    Q_PROPERTY(QVariantList availableGestures READ availableGestures CONSTANT)
+    Q_PROPERTY(QVariantList gestureMappings READ gestureMappings NOTIFY gestureMappingsChanged)
+
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
                     QObject* parent = nullptr);
@@ -127,6 +131,8 @@ public:
     [[nodiscard]] QVariantList availableCameras() const;
     [[nodiscard]] QVariantList availableCameraModes() const;
     [[nodiscard]] QVariantList cameraControls() const;
+    [[nodiscard]] QVariantList availableGestures() const;
+    [[nodiscard]] QVariantList gestureMappings() const;
 
     // C++ access for SyntheticPreviewItem.
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
@@ -161,6 +167,13 @@ public:
     Q_INVOKABLE void setCameraControl(const QString& controlName, int value);
     Q_INVOKABLE void setEmergencyHotkeyPreset(const QString& displayText, int modifiers, int virtualKey);
 
+    Q_INVOKABLE bool addGestureMapping(const QString& gestureId, const QString& phase,
+                                       const QString& actionType, const QString& targetId,
+                                       double minConfidence, int cooldownMs);
+    Q_INVOKABLE void removeGestureMapping(int index);
+    Q_INVOKABLE void updateGestureMappingConfidence(int index, double minConfidence);
+    Q_INVOKABLE void updateGestureMappingCooldown(int index, int cooldownMs);
+
 signals:
     void rhiNameChanged();
     void activeNavChanged();
@@ -171,6 +184,7 @@ signals:
     void selectedLayerChanged();
     void presetsChanged();
     void assetsChanged();
+    void gestureMappingsChanged();
     void burstTriggered(const QString& layerId);
 
 private:
@@ -219,9 +233,11 @@ private:
     std::uint64_t            nextLayerNum_  = 100;
     std::uint64_t            nextPresetNum_ = 1;
     std::uint64_t            nextAssetNum_  = 1;
-    std::vector<PresetEntry> presets_;
-    std::vector<AssetEntry>  assets_;
-    QString                  assetImportError_;
+    std::vector<PresetEntry>                presets_;
+    std::vector<AssetEntry>                 assets_;
+    QString                                 assetImportError_;
+    std::vector<gesture::GestureDescriptor> availableGestures_;
+    std::vector<gesture::GestureMapping>    gestureMappings_;
 };
 
 }  // namespace danji::ui

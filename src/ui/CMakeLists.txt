@@ -31,6 +31,7 @@ qt_add_qml_module(danji_ui
         qml/EffectLibraryPanel.qml
         qml/ActiveLayersPanel.qml
         qml/PresetsView.qml
+        qml/GesturesView.qml
         qml/AssetsView.qml
         qml/SettingsView.qml
         qml/StudioWindow.qml)
