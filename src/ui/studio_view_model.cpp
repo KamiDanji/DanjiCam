@@ -112,8 +112,10 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
     }
 
     // Load initial engine snapshots before subscribing.
-    status_     = controller_.status();
-    layerStack_ = controller_.layerStack();
+    status_            = controller_.status();
+    layerStack_        = controller_.layerStack();
+    availableGestures_ = controller_.availableGestures();
+    gestureMappings_   = controller_.gestureMappings();
     if (!layerStack_.layers.empty()) {
         selectedLayerId_ = QString::fromStdString(layerStack_.layers.back().id);
     }
@@ -854,6 +856,131 @@ void StudioViewModel::setEmergencyHotkeyPreset(const QString& displayText, int m
         status_.emergencyHotkeyDisplay = displayText.toStdString();
         emit statusChanged();
     }
+}
+
+QVariantList StudioViewModel::availableGestures() const {
+    QVariantList out;
+    for (const auto& g : availableGestures_) {
+        QVariantMap row;
+        row[QStringLiteral("id")]          = QString::fromStdString(g.id.value);
+        row[QStringLiteral("displayName")] = QString::fromStdString(g.displayName);
+        row[QStringLiteral("description")] = QString::fromStdString(g.description);
+        out.append(row);
+    }
+    return out;
+}
+
+QVariantList StudioViewModel::gestureMappings() const {
+    auto phaseToString = [](gesture::GesturePhase ph) {
+        switch (ph) {
+            case gesture::GesturePhase::Begin: return QStringLiteral("Begin");
+            case gesture::GesturePhase::Hold: return QStringLiteral("Hold");
+            case gesture::GesturePhase::End: return QStringLiteral("End");
+        }
+        return QStringLiteral("Begin");
+    };
+
+    auto gestureDisplayName = [this](const std::string& id) {
+        for (const auto& g : availableGestures_) {
+            if (g.id.value == id) return QString::fromStdString(g.displayName);
+        }
+        return QString::fromStdString(id);
+    };
+
+    QVariantList out;
+    for (std::size_t i = 0; i < gestureMappings_.size(); ++i) {
+        const auto& m = gestureMappings_[i];
+        QVariantMap row;
+        row[QStringLiteral("index")]         = static_cast<int>(i);
+        row[QStringLiteral("gestureId")]     = QString::fromStdString(m.gesture.value);
+        row[QStringLiteral("gestureName")]   = gestureDisplayName(m.gesture.value);
+        row[QStringLiteral("phase")]         = phaseToString(m.phase);
+        row[QStringLiteral("minConfidence")] = static_cast<double>(m.minConfidence);
+        row[QStringLiteral("cooldownMs")] =
+            static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m.cooldown).count());
+
+        if (const auto* trig = std::get_if<gesture::TriggerEffect>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("TriggerEffect");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Trigger Effect (%1)").arg(QString::fromStdString(trig->layerId));
+        } else if (const auto* tog = std::get_if<gesture::ToggleLayer>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("ToggleLayer");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Toggle Layer (%1)").arg(QString::fromStdString(tog->layerId));
+        } else if (std::holds_alternative<gesture::Disappear>(m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("Disappear");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Disappear (Persistent)");
+        } else if (std::holds_alternative<gesture::Reappear>(m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("Reappear");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Reappear");
+        } else if (const auto* sw = std::get_if<gesture::SwitchPreset>(&m.action)) {
+            row[QStringLiteral("actionType")]    = QStringLiteral("SwitchPreset");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Switch Preset (%1)").arg(QString::fromStdString(sw->presetId));
+        } else {
+            row[QStringLiteral("actionType")]    = QStringLiteral("SetLayerParam");
+            row[QStringLiteral("actionSummary")] = QStringLiteral("Set Layer Param");
+        }
+        out.append(row);
+    }
+    return out;
+}
+
+bool StudioViewModel::addGestureMapping(const QString& gestureId, const QString& phase,
+                                        const QString& actionType, const QString& targetId,
+                                        double minConfidence, int cooldownMs) {
+    if (gestureId.trimmed().isEmpty()) return false;
+
+    gesture::GesturePhase ph = gesture::GesturePhase::Begin;
+    if (phase == QStringLiteral("Hold")) ph = gesture::GesturePhase::Hold;
+    else if (phase == QStringLiteral("End")) ph = gesture::GesturePhase::End;
+
+    gesture::Action action;
+    if (actionType == QStringLiteral("TriggerEffect")) {
+        action = gesture::TriggerEffect{.layerId = targetId.toStdString()};
+    } else if (actionType == QStringLiteral("ToggleLayer")) {
+        action = gesture::ToggleLayer{.layerId = targetId.toStdString()};
+    } else if (actionType == QStringLiteral("Disappear")) {
+        action = gesture::Disappear{};
+    } else if (actionType == QStringLiteral("Reappear")) {
+        action = gesture::Reappear{};
+    } else if (actionType == QStringLiteral("SwitchPreset")) {
+        action = gesture::SwitchPreset{.presetId = targetId.toStdString()};
+    } else {
+        // Explicitly rejects unsupported or disallowed actions (e.g., Emergency Clean per ADR-0010).
+        return false;
+    }
+
+    gestureMappings_.push_back(gesture::GestureMapping{
+        .gesture       = {gestureId.toStdString()},
+        .phase         = ph,
+        .minConfidence = std::clamp(static_cast<float>(minConfidence), 0.1f, 1.f),
+        .cooldown      = std::chrono::milliseconds(std::clamp(cooldownMs, 0, 10000)),
+        .action        = std::move(action),
+    });
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+    return true;
+}
+
+void StudioViewModel::removeGestureMapping(int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_.erase(gestureMappings_.begin() + index);
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+}
+
+void StudioViewModel::updateGestureMappingConfidence(int index, double minConfidence) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_[static_cast<std::size_t>(index)].minConfidence =
+        std::clamp(static_cast<float>(minConfidence), 0.1f, 1.f);
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
+}
+
+void StudioViewModel::updateGestureMappingCooldown(int index, int cooldownMs) {
+    if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
+    gestureMappings_[static_cast<std::size_t>(index)].cooldown =
+        std::chrono::milliseconds(std::clamp(cooldownMs, 0, 10000));
+    controller_.setGestureMappings(gestureMappings_);
+    emit gestureMappingsChanged();
 }
 
 }  // namespace danji::ui

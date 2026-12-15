@@ -144,5 +144,35 @@ TEST(StudioViewModelTest, CameraModesControlsAndHotkeyRebindForwardToEngine) {
     EXPECT_EQ(controller.status().emergencyHotkey.virtualKey, 57U);
 }
 
+TEST(StudioViewModelTest, GestureMappingsAddUpdateRemoveAndRejectDisallowedActions) {
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+
+    ASSERT_GE(vm.availableGestures().size(), 4);
+    const auto initialCount = vm.gestureMappings().size();
+    ASSERT_GE(initialCount, 3);
+
+    // Emergency Clean-Camera must never be mappable to gestures (ADR-0010, Q-05).
+    EXPECT_FALSE(vm.addGestureMapping(QStringLiteral("builtin.snap_motion"), QStringLiteral("Begin"),
+                                      QStringLiteral("EmergencyClean"), QString(), 0.8, 500));
+    EXPECT_EQ(vm.gestureMappings().size(), initialCount);
+
+    // Valid mapping forwards to EngineController::setGestureMappings.
+    EXPECT_TRUE(vm.addGestureMapping(QStringLiteral("builtin.peace_sign"), QStringLiteral("Begin"),
+                                     QStringLiteral("SwitchPreset"),
+                                     QStringLiteral("builtin.sakura_breeze"), 0.85, 750));
+    ASSERT_EQ(vm.gestureMappings().size(), initialCount + 1);
+    EXPECT_EQ(controller.gestureMappings().size(), static_cast<std::size_t>(initialCount + 1));
+
+    const int lastIdx = static_cast<int>(vm.gestureMappings().size()) - 1;
+    vm.updateGestureMappingConfidence(lastIdx, 0.90);
+    vm.updateGestureMappingCooldown(lastIdx, 1200);
+    EXPECT_NEAR(controller.gestureMappings().back().minConfidence, 0.90f, 1e-4f);
+    EXPECT_EQ(controller.gestureMappings().back().cooldown, std::chrono::milliseconds(1200));
+
+    vm.removeGestureMapping(lastIdx);
+    EXPECT_EQ(vm.gestureMappings().size(), initialCount);
+}
+
 }  // namespace
 }  // namespace danji::ui
