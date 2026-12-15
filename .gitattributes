@@ -1,0 +1,19 @@
+# Line-ending policy: LF in the repository, platform-native on checkout.
+# Pinned here so that every worktree and agent produces identical diffs
+# regardless of the local core.autocrlf setting.
+* text=auto
+
+# Windows-only scripts keep CRLF in the working tree.
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.sln  text eol=crlf
+
+# Binary assets.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.ico   binary
+*.onnx  binary
+*.dds   binary
+*.cso   binary
