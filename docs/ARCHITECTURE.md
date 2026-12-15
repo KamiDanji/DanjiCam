@@ -209,7 +209,7 @@ sequenceDiagram
 ### 6.3 Transfers (allowed list)
 | Transfer | Why necessary |
 |---|---|
-| MJPEG bitstream CPU→GPU or CPU decode → upload | The camera delivers compressed frames. Avoided if MF hardware decode runs on our device (P1). |
+| Camera NV12 CPU→GPU upload (decoded by Frame Server, ADR-0004) | The camera delivers MJPEG; Frame Server decodes it to NV12 in system memory (P1). 12.4 MB per frame at 2160p30, 3.1 MB at 1080p60. |
 | Output NV12 GPU→CPU (only if the vcam transport is CPU shared memory) | Cross-session transport (P3, option 2). |
 | Small tracking tensors GPU→CPU | Only if the chosen execution provider cannot take D3D11 or CUDA-shared input (P5). |
 | Asset upload | Load time only. |
