@@ -7,6 +7,7 @@
 #include <QImageReader>
 #include <QMetaObject>
 #include <QThread>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -75,10 +76,22 @@ QVariant paramValueToVariant(const vfx::ParamValue& val, vfx::ParamHint hint) {
     return {};
 }
 
+QString normalizeLocalPath(const QString& input) {
+    const QString trimmed = input.trimmed();
+    if (trimmed.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+        const QUrl url(trimmed);
+        if (url.isLocalFile()) {
+            return url.toLocalFile();
+        }
+    }
+    return trimmed;
+}
+
 QString paramWidgetType(const vfx::ParamSpec& spec) {
     if (std::holds_alternative<bool>(spec.defaultValue)) return QStringLiteral("bool");
     if (spec.hint == vfx::ParamHint::Color) return QStringLiteral("color");
     if (spec.hint == vfx::ParamHint::Enum) return QStringLiteral("enum");
+    if (spec.hint == vfx::ParamHint::AssetImage) return QStringLiteral("asset");
     if (spec.hint == vfx::ParamHint::Integer ||
         std::holds_alternative<std::int32_t>(spec.defaultValue)) {
         return QStringLiteral("int");
@@ -409,6 +422,96 @@ void StudioViewModel::updateTelemetry(double fps, double frameMs) {
     status_.outputFps  = static_cast<float>(fps);
     status_.gpuFrameMs = static_cast<float>(frameMs);
     emit telemetryChanged();
+}
+
+void StudioViewModel::setShowTrackingOverlay(bool show) {
+    if (showTrackingOverlay_ == show) return;
+    showTrackingOverlay_ = show;
+    emit trackingOverlayChanged();
+}
+
+void StudioViewModel::applyTrackingSnapshot(const tracking::TrackingResult& result,
+                                            const QString& backend, double latencyMs,
+                                            const QString& gestureLabel) {
+    QVariantMap snap;
+    snap[QStringLiteral("active")]      = true;
+    snap[QStringLiteral("degraded")]    = result.degraded;
+    snap[QStringLiteral("backend")]     = backend;
+    snap[QStringLiteral("latencyMs")]   = latencyMs;
+    snap[QStringLiteral("lastGesture")] = gestureLabel;
+
+    auto packPoint = [](const tracking::Landmark& lm) {
+        QVariantMap p;
+        p[QStringLiteral("x")] = static_cast<double>(std::clamp(lm.x, 0.f, 1.f));
+        p[QStringLiteral("y")] = static_cast<double>(std::clamp(lm.y, 0.f, 1.f));
+        p[QStringLiteral("c")] = static_cast<double>(lm.confidence);
+        return p;
+    };
+
+    QVariantMap faceMap;
+    faceMap[QStringLiteral("tracked")] = false;
+    QVariantMap leftHandMap;
+    leftHandMap[QStringLiteral("tracked")] = false;
+    QVariantMap rightHandMap;
+    rightHandMap[QStringLiteral("tracked")] = false;
+    QVariantMap bodyMap;
+    bodyMap[QStringLiteral("tracked")] = false;
+
+    if (result.subject.has_value()) {
+        const auto& sub = *result.subject;
+        if (sub.face && !sub.face->landmarks.empty()) {
+            float minX = 1.f, maxX = 0.f, minY = 1.f, maxY = 0.f;
+            std::size_t validCount = 0;
+            for (const auto& lm : sub.face->landmarks) {
+                if (lm.confidence <= 0.2f) continue;
+                const float cx = std::clamp(lm.x, 0.f, 1.f);
+                const float cy = std::clamp(lm.y, 0.f, 1.f);
+                minX = std::min(minX, cx);
+                maxX = std::max(maxX, cx);
+                minY = std::min(minY, cy);
+                maxY = std::max(maxY, cy);
+                ++validCount;
+            }
+            if (validCount > 0) {
+                faceMap[QStringLiteral("tracked")] = true;
+                faceMap[QStringLiteral("x")]       = static_cast<double>(0.5f * (minX + maxX));
+                faceMap[QStringLiteral("y")]       = static_cast<double>(0.5f * (minY + maxY));
+                faceMap[QStringLiteral("width")]   = static_cast<double>(std::max(0.12f, maxX - minX));
+                faceMap[QStringLiteral("height")]  = static_cast<double>(std::max(0.16f, maxY - minY));
+                faceMap[QStringLiteral("rollDeg")] =
+                    static_cast<double>(sub.face->roll * 57.2957795f);
+            }
+        }
+        if (sub.leftHand) {
+            QVariantList pts;
+            pts.reserve(static_cast<qsizetype>(tracking::kHandLandmarkCount));
+            for (const auto& lm : sub.leftHand->landmarks) pts.append(packPoint(lm));
+            leftHandMap[QStringLiteral("tracked")] = true;
+            leftHandMap[QStringLiteral("points")]  = std::move(pts);
+        }
+        if (sub.rightHand) {
+            QVariantList pts;
+            pts.reserve(static_cast<qsizetype>(tracking::kHandLandmarkCount));
+            for (const auto& lm : sub.rightHand->landmarks) pts.append(packPoint(lm));
+            rightHandMap[QStringLiteral("tracked")] = true;
+            rightHandMap[QStringLiteral("points")]  = std::move(pts);
+        }
+        if (sub.body) {
+            QVariantList pts;
+            pts.reserve(static_cast<qsizetype>(tracking::BodyJoint::Count));
+            for (const auto& lm : sub.body->joints) pts.append(packPoint(lm));
+            bodyMap[QStringLiteral("tracked")] = true;
+            bodyMap[QStringLiteral("points")]  = std::move(pts);
+        }
+    }
+
+    snap[QStringLiteral("face")]      = std::move(faceMap);
+    snap[QStringLiteral("leftHand")]  = std::move(leftHandMap);
+    snap[QStringLiteral("rightHand")] = std::move(rightHandMap);
+    snap[QStringLiteral("body")]      = std::move(bodyMap);
+
+    trackingOverlay_ = std::move(snap);
+    emit trackingOverlayChanged();
 }
 
 void StudioViewModel::toggleCleanOutput() {
@@ -766,6 +869,7 @@ QVariantList StudioViewModel::importedAssets() const {
         row[QStringLiteral("name")]       = a.name;
         row[QStringLiteral("format")]     = a.format;
         row[QStringLiteral("dimensions")] = a.dimensions;
+        row[QStringLiteral("previewUrl")] = a.previewUrl;
         row[QStringLiteral("sizeKb")]     = a.sizeKb;
         row[QStringLiteral("builtin")]    = a.builtin;
         out.append(row);
@@ -929,7 +1033,7 @@ void StudioViewModel::deletePreset(const QString& presetId) {
 }
 
 bool StudioViewModel::exportPresetToPath(const QString& presetId, const QString& filePath) {
-    const QString trimmedPath = filePath.trimmed();
+    const QString trimmedPath = normalizeLocalPath(filePath);
     if (trimmedPath.isEmpty()) {
         presetStatusMessage_ = QStringLiteral("Enter a destination .json file path to export.");
         emit presetsChanged();
@@ -964,7 +1068,7 @@ bool StudioViewModel::exportPresetToPath(const QString& presetId, const QString&
 }
 
 bool StudioViewModel::importPresetFromPath(const QString& filePath) {
-    const QString trimmedPath = filePath.trimmed();
+    const QString trimmedPath = normalizeLocalPath(filePath);
     if (trimmedPath.isEmpty()) {
         presetStatusMessage_ = QStringLiteral("Enter a preset .json file path to import.");
         emit presetsChanged();
@@ -1000,7 +1104,7 @@ bool StudioViewModel::importPresetFromPath(const QString& filePath) {
 
 bool StudioViewModel::importAssetFromPath(const QString& filePath) {
     assetImportError_.clear();
-    const QString cleaned = filePath.trimmed();
+    const QString cleaned = normalizeLocalPath(filePath);
     if (cleaned.isEmpty()) {
         assetImportError_ = QStringLiteral("Enter a local image file path (PNG, JPG, WebP, or DDS).");
         emit assetsChanged();
@@ -1050,6 +1154,9 @@ bool StudioViewModel::importAssetFromPath(const QString& filePath) {
         .name       = fi.fileName(),
         .format     = ext.toUpper(),
         .dimensions = dims,
+        .previewUrl = (ext != QStringLiteral("dds"))
+                          ? QUrl::fromLocalFile(fi.absoluteFilePath()).toString()
+                          : QString(),
         .sizeKb     = std::max(1, static_cast<int>((fi.size() + 1023) / 1024)),
         .builtin    = false,
     });

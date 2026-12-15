@@ -1,8 +1,36 @@
 import QtQuick
+import QtQuick.Dialogs
 
 Rectangle {
     id: root
     required property var viewModel
+    property string pendingExportPresetId: ""
+
+    FileDialog {
+        id: importPresetDialog
+        title: qsTr("Import Preset JSON")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Danji Cam Preset (*.json)")]
+        onAccepted: {
+            if (root.viewModel.importPresetFromPath(selectedFile.toString())) {
+                presetPathInput.text = ""
+            }
+        }
+    }
+
+    FileDialog {
+        id: exportPresetDialog
+        title: qsTr("Export Preset JSON")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: [qsTr("Danji Cam Preset (*.json)")]
+        onAccepted: {
+            if (root.pendingExportPresetId.length > 0) {
+                root.viewModel.exportPresetToPath(root.pendingExportPresetId, selectedFile.toString())
+                root.pendingExportPresetId = ""
+            }
+        }
+    }
 
     radius: Theme.radiusLg
     color: Theme.bgPanel
@@ -90,13 +118,13 @@ Rectangle {
             }
         }
 
-        // JSON Import / Export path bar
+        // JSON Import / Export path bar + native Browse dialog
         Row {
             width: parent.width
             spacing: 8
 
             Rectangle {
-                width: parent.width - importBtn.width - 8
+                width: parent.width - browseJsonBtn.width - importBtn.width - 16
                 height: 28
                 radius: Theme.radiusSm
                 color: Theme.bgInput
@@ -114,11 +142,37 @@ Rectangle {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("JSON file path for import / export (e.g. C:\\temp\\look.json)...")
+                        text: qsTr("Browse or enter .json path for import / export...")
                         color: Theme.textMuted
                         font.pixelSize: 11
                         visible: presetPathInput.text.length === 0
                     }
+                }
+            }
+
+            Rectangle {
+                id: browseJsonBtn
+                height: 28
+                width: browseJsonLbl.implicitWidth + 18
+                radius: Theme.radiusSm
+                color: browseJsonArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                border.color: Theme.borderStrong
+
+                Text {
+                    id: browseJsonLbl
+                    anchors.centerIn: parent
+                    text: qsTr("Browse...")
+                    color: Theme.textPrimary
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: browseJsonArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: importPresetDialog.open()
                 }
             }
 
@@ -285,7 +339,14 @@ Rectangle {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.viewModel.exportPresetToPath(modelData.id, presetPathInput.text)
+                                    onClicked: {
+                                        if (presetPathInput.text.trim().length > 0) {
+                                            root.viewModel.exportPresetToPath(modelData.id, presetPathInput.text)
+                                        } else {
+                                            root.pendingExportPresetId = modelData.id
+                                            exportPresetDialog.open()
+                                        }
+                                    }
                                 }
                             }
 

@@ -4,6 +4,7 @@
 
 #include <danji/app/engine_controller.h>
 #include <danji/core/subscription.h>
+#include <danji/tracking/tracking_types.h>
 
 #include <QObject>
 #include <QString>
@@ -92,6 +93,10 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantList availableGestures READ availableGestures CONSTANT)
     Q_PROPERTY(QVariantList gestureMappings READ gestureMappings NOTIFY gestureMappingsChanged)
 
+    // Tracking debug overlay (M2.6 prep, FR-09/FR-10).
+    Q_PROPERTY(bool showTrackingOverlay READ showTrackingOverlay WRITE setShowTrackingOverlay NOTIFY trackingOverlayChanged)
+    Q_PROPERTY(QVariantMap trackingOverlay READ trackingOverlay NOTIFY trackingOverlayChanged)
+
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
                     QObject* parent = nullptr, std::filesystem::path presetStorePath = {});
@@ -165,11 +170,18 @@ public:
     [[nodiscard]] QVariantList cameraControls() const;
     [[nodiscard]] QVariantList availableGestures() const;
     [[nodiscard]] QVariantList gestureMappings() const;
+    [[nodiscard]] bool         showTrackingOverlay() const { return showTrackingOverlay_; }
+    void                       setShowTrackingOverlay(bool show);
+    [[nodiscard]] QVariantMap  trackingOverlay() const { return trackingOverlay_; }
 
-    // C++ access for preview items.
+    // C++ access for preview items & M2.6 tracking debug snapshot ingestion.
     [[nodiscard]] app::EngineController& engineController() const noexcept { return controller_; }
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
     void                                 updateTelemetry(double fps, double frameMs);
+    void applyTrackingSnapshot(const tracking::TrackingResult& result,
+                               const QString& backend = QStringLiteral("GPU"),
+                               double latencyMs = 0.0,
+                               const QString& gestureLabel = {});
 
     // QML-invokable studio actions (forwarded to EngineController).
     Q_INVOKABLE void toggleCleanOutput();
@@ -225,6 +237,7 @@ signals:
     void presetsChanged();
     void assetsChanged();
     void gestureMappingsChanged();
+    void trackingOverlayChanged();
     void burstTriggered(const QString& layerId);
 
 private:
@@ -240,6 +253,7 @@ private:
         QString name;
         QString format;
         QString dimensions;
+        QString previewUrl;
         int     sizeKb  = 0;
         bool    builtin = false;
     };
@@ -294,6 +308,8 @@ private:
     QString                                 assetImportError_;
     std::vector<gesture::GestureDescriptor> availableGestures_;
     std::vector<gesture::GestureMapping>    gestureMappings_;
+    bool                                    showTrackingOverlay_ = false;
+    QVariantMap                             trackingOverlay_;
 };
 
 }  // namespace danji::ui

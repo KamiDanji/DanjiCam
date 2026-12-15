@@ -409,6 +409,52 @@ Rectangle {
                                 }
                             }
                         }
+
+                        // Imported asset picker (for ParamHint::AssetImage, e.g. Custom Sprite)
+                        Flow {
+                            visible: modelData.widgetType === "asset"
+                            width: parent.width
+                            spacing: 4
+
+                            Rectangle {
+                                readonly property bool active: String(parent.parent.modelData.value).length === 0
+                                height: 22; width: noneAssetTxt.implicitWidth + 12; radius: 4
+                                color: active ? Theme.accentSoft : Theme.bgCard
+                                border.color: active ? Theme.accent : Theme.border
+                                Text {
+                                    id: noneAssetTxt; anchors.centerIn: parent; text: qsTr("None")
+                                    color: active ? Theme.accent : Theme.textSecondary; font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.setLayerParam(
+                                        root.viewModel.selectedLayerId,
+                                        parent.parent.modelData.id, "")
+                                }
+                            }
+
+                            Repeater {
+                                model: root.viewModel.importedAssets
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool active: String(parent.parent.modelData.value) === modelData.id
+                                    height: 22; width: Math.min(140, assetOptTxt.implicitWidth + 12); radius: 4
+                                    color: active ? Theme.cyanSoft : Theme.bgCard
+                                    border.color: active ? Theme.cyan : Theme.border
+                                    Text {
+                                        id: assetOptTxt; anchors.centerIn: parent; text: modelData.name
+                                        width: parent.width - 8; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
+                                        color: active ? Theme.cyan : Theme.textSecondary; font.pixelSize: 10
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.viewModel.setLayerParam(
+                                            root.viewModel.selectedLayerId,
+                                            parent.parent.modelData.id, modelData.id)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

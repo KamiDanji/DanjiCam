@@ -311,5 +311,48 @@ TEST(StudioViewModelTest, UserPresetsPersistAcrossReloadAndImportExportJson) {
     EXPECT_FALSE(badLoad.has_value());
 }
 
+TEST(StudioViewModelTest, TrackingDebugOverlayIngestsTrackingResultSnapshot) {
+    ScopedTempPath store("danjicam_test_tracking_overlay.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    EXPECT_FALSE(vm.showTrackingOverlay());
+    vm.setShowTrackingOverlay(true);
+    EXPECT_TRUE(vm.showTrackingOverlay());
+
+    tracking::TrackingResult tr{};
+    tracking::Subject        sub{};
+    tracking::Face           face{};
+    face.landmarks.push_back(tracking::Landmark{.x = 0.35f, .y = 0.30f, .z = 0.f, .confidence = 0.95f});
+    face.landmarks.push_back(tracking::Landmark{.x = 0.65f, .y = 0.50f, .z = 0.f, .confidence = 0.95f});
+    face.roll = 0.1745329f;  // ~10 deg
+    sub.face  = std::move(face);
+
+    tracking::Hand rHand{};
+    rHand.handedness = tracking::Handedness::Right;
+    for (auto& lm : rHand.landmarks) {
+        lm = tracking::Landmark{.x = 0.72f, .y = 0.60f, .z = 0.f, .confidence = 0.90f};
+    }
+    sub.rightHand = rHand;
+    tr.subject    = std::move(sub);
+
+    vm.applyTrackingSnapshot(tr, QStringLiteral("TensorRT-RTX"), 4.2, QStringLiteral("Peace"));
+    const QVariantMap snap = vm.trackingOverlay();
+    EXPECT_TRUE(snap.value(QStringLiteral("active")).toBool());
+    EXPECT_EQ(snap.value(QStringLiteral("backend")).toString(), QStringLiteral("TensorRT-RTX"));
+    EXPECT_NEAR(snap.value(QStringLiteral("latencyMs")).toDouble(), 4.2, 1e-3);
+    EXPECT_EQ(snap.value(QStringLiteral("lastGesture")).toString(), QStringLiteral("Peace"));
+
+    const QVariantMap faceOut = snap.value(QStringLiteral("face")).toMap();
+    EXPECT_TRUE(faceOut.value(QStringLiteral("tracked")).toBool());
+    EXPECT_NEAR(faceOut.value(QStringLiteral("x")).toDouble(), 0.50, 1e-3);
+    EXPECT_NEAR(faceOut.value(QStringLiteral("rollDeg")).toDouble(), 10.0, 0.2);
+
+    const QVariantMap rHandOut = snap.value(QStringLiteral("rightHand")).toMap();
+    EXPECT_TRUE(rHandOut.value(QStringLiteral("tracked")).toBool());
+    EXPECT_EQ(rHandOut.value(QStringLiteral("points")).toList().size(), 21);
+}
+
 }  // namespace
 }  // namespace danji::ui
