@@ -19,6 +19,7 @@ danji_add_test(danji_core_tests unit
         unit/core/latest_value_test.cpp
         unit/core/error_test.cpp
         unit/core/log_test.cpp
+        unit/core/subscription_test.cpp
     LINK danji::core)
 
 danji_add_test(danji_output_tests unit
@@ -30,6 +31,28 @@ danji_add_test(danji_gpu_tests gpu
         gpu/gpu_device_test.cpp
         gpu/texture_pool_test.cpp
     LINK danji::gpu)
+
+danji_add_test(danji_vfx_unit_tests unit
+    SOURCES
+        unit/vfx/effect_registry_test.cpp
+    LINK danji::vfx)
+
+danji_add_test(danji_vfx_gpu_tests gpu
+    SOURCES
+        gpu/vfx/heart_particle_effect_test.cpp
+    LINK danji::vfx)
+
+if(DANJI_BUILD_APP)
+    danji_add_test(danji_ui_tests unit
+        SOURCES
+            unit/ui/studio_view_model_test.cpp
+        LINK danji::ui)
+    add_custom_command(TARGET danji_ui_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_RUNTIME_DLLS:danji_ui_tests>
+            $<TARGET_FILE_DIR:danji_ui_tests>
+        COMMAND_EXPAND_LISTS)
+endif()
 
 # --- Header self-containment (M0.8): every public header compiles on its own. ---
 file(GLOB_RECURSE danji_public_headers CONFIGURE_DEPENDS

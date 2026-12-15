@@ -1,0 +1,211 @@
+import QtQuick
+
+Rectangle {
+    id: root
+    required property var viewModel
+
+    height: 54
+    color: Theme.bgPanel
+
+    Rectangle {
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: 1
+        color: Theme.border
+    }
+
+    Row {
+        anchors.left: parent.left
+        anchors.leftMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 12
+
+        // Brand emblem
+        Rectangle {
+            width: 30
+            height: 30
+            radius: 8
+            color: Theme.accent
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+                anchors.centerIn: parent
+                text: "DC"
+                color: "#ffffff"
+                font.pixelSize: 12
+                font.bold: true
+            }
+        }
+
+        Column {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
+            Text {
+                text: qsTr("Danji Cam Studio")
+                color: Theme.textPrimary
+                font.pixelSize: 14
+                font.bold: true
+            }
+            Text {
+                text: qsTr("v%1 · %2").arg(root.viewModel.versionText).arg(root.viewModel.rhiName)
+                color: Theme.textMuted
+                font.pixelSize: 10
+            }
+        }
+
+        // Divider
+        Rectangle {
+            width: 1
+            height: 26
+            color: Theme.border
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // Camera connection status pill
+        Rectangle {
+            height: 30
+            width: camRow.implicitWidth + 20
+            radius: Theme.radiusSm
+            color: Theme.bgCard
+            border.color: Theme.border
+            anchors.verticalCenter: parent.verticalCenter
+
+            Row {
+                id: camRow
+                anchors.centerIn: parent
+                spacing: 7
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: root.viewModel.cameraConnected ? Theme.success : Theme.danger
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: root.viewModel.cameraName + " (" + root.viewModel.cameraModeText + ")"
+                    color: Theme.textPrimary
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+
+        // Virtual camera status pill
+        Rectangle {
+            height: 30
+            width: vcamRow.implicitWidth + 20
+            radius: Theme.radiusSm
+            color: root.viewModel.virtualCameraConnected ? Theme.cyanSoft : Theme.bgCard
+            border.color: root.viewModel.virtualCameraConnected ? Theme.cyan : Theme.border
+            anchors.verticalCenter: parent.verticalCenter
+
+            Row {
+                id: vcamRow
+                anchors.centerIn: parent
+                spacing: 7
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: root.viewModel.virtualCameraConnected ? Theme.cyan : Theme.textMuted
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: qsTr("Virtual Cam: %1").arg(root.viewModel.virtualCameraStatusText)
+                    color: Theme.textPrimary
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+    }
+
+    // Right side: Telemetry + Emergency Clean-Camera Output Switch
+    Row {
+        anchors.right: parent.right
+        anchors.rightMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 12
+
+        // FPS & GPU telemetry pill
+        Rectangle {
+            height: 30
+            width: perfRow.implicitWidth + 20
+            radius: Theme.radiusSm
+            color: Theme.bgInput
+            border.color: Theme.border
+            anchors.verticalCenter: parent.verticalCenter
+
+            Row {
+                id: perfRow
+                anchors.centerIn: parent
+                spacing: 10
+                Text {
+                    text: root.viewModel.outputFps.toFixed(1) + " FPS"
+                    color: Theme.success
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+                Text {
+                    text: root.viewModel.gpuFrameMs.toFixed(2) + " ms"
+                    color: Theme.textSecondary
+                    font.pixelSize: 11
+                }
+                Text {
+                    text: qsTr("Tier: %1").arg(root.viewModel.governorLevel)
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
+            }
+        }
+
+        // Emergency Clean-Camera Output Switch (ARCHITECTURE §7.2 / EM-03)
+        Rectangle {
+            height: 32
+            width: cleanRow.implicitWidth + 22
+            radius: Theme.radiusSm
+            color: root.viewModel.cleanOutput ? Theme.warning : Theme.bgCard
+            border.color: root.viewModel.cleanOutput ? Theme.warning : Theme.borderStrong
+            anchors.verticalCenter: parent.verticalCenter
+
+            Row {
+                id: cleanRow
+                anchors.centerIn: parent
+                spacing: 8
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: root.viewModel.cleanOutput ? "#111318" : Theme.accent
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: root.viewModel.cleanOutput
+                          ? qsTr("CLEAN CAMERA (BYPASS)")
+                          : qsTr("OUTPUT: PROCESSED")
+                    color: root.viewModel.cleanOutput ? "#111318" : Theme.textPrimary
+                    font.pixelSize: 11
+                    font.bold: true
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: root.viewModel.emergencyHotkeyRegistered
+                          ? root.viewModel.emergencyHotkeyDisplay
+                          : qsTr("Hotkey Conflict!")
+                    color: root.viewModel.emergencyHotkeyRegistered
+                           ? (root.viewModel.cleanOutput ? "#2b2100" : Theme.textMuted)
+                           : Theme.danger
+                    font.pixelSize: 10
+                    font.bold: !root.viewModel.emergencyHotkeyRegistered
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.viewModel.toggleCleanOutput()
+            }
+        }
+    }
+}

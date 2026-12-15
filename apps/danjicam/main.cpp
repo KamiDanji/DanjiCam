@@ -1,18 +1,24 @@
-// Danji Cam — application entry point and composition root (M0.9).
-// M0 scope: a Qt Quick window on the D3D11 RHI showing build and GPU info.
-// No camera, no effects.
+// Danji Cam — application entry point and composition root (ADR-0008).
+// Loads the Qt 6 Quick Studio UI (DanjiCam.Studio) on the Direct3D 11 RHI.
 #include <danji/core/log.h>
 #include <danji/gpu/gpu_device.h>
 
+#include "ui_registration.h"
+
 #include <QGuiApplication>
+#include <QImage>
 #include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QStandardPaths>
 #include <QString>
+#include <QTimer>
 #include <QVariantMap>
 
 #include <filesystem>
+
+Q_IMPORT_QML_PLUGIN(DanjiCam_StudioPlugin)
 
 namespace {
 
@@ -61,6 +67,15 @@ const char* graphicsApiName(QSGRendererInterface::GraphicsApi api) {
     }
 }
 
+QString parseScreenshotArg(int argc, char* argv[]) {
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--screenshot")) {
+            return QString::fromLocal8Bit(argv[i + 1]);
+        }
+    }
+    return {};
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -76,35 +91,53 @@ int main(int argc, char* argv[]) {
     danji::log::info("Danji Cam {} starting", DANJI_VERSION_STRING);
 
     const QString adapterName = describeEngineAdapter();
+    const QString screenshotPath = parseScreenshotArg(argc, argv);
+
+    danji::ui::registerQmlTypes();
+    danji::ui::SyntheticEngineController controller;
+    danji::ui::StudioViewModel viewModel(controller, QStringLiteral(DANJI_VERSION_STRING),
+                                         adapterName);
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties(QVariantMap{
-        {QStringLiteral("versionText"), QStringLiteral(DANJI_VERSION_STRING)},
-        {QStringLiteral("buildText"), QStringLiteral(__DATE__ " " __TIME__)},
-        {QStringLiteral("adapterText"), adapterName},
+        {QStringLiteral("viewModel"), QVariant::fromValue<QObject*>(&viewModel)},
     });
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.loadFromModule("DanjiCam", "Main");
+    engine.loadFromModule("DanjiCam.Studio", "StudioWindow");
 
     auto* window = qobject_cast<QQuickWindow*>(
         engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst());
     if (window == nullptr) {
-        danji::log::critical("Main.qml did not create a window");
+        danji::log::critical("StudioWindow.qml did not create a window");
         danji::log::shutdown();
         return 1;
     }
     // Connect before show(): on Windows the scene graph can initialize
     // synchronously inside show(), so a later connection would miss it.
-    QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window] {
+    QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, &viewModel] {
         const auto api = window->rendererInterface()->graphicsApi();
-        danji::log::info("Qt Quick RHI: {}", graphicsApiName(api));
+        const char* apiName = graphicsApiName(api);
+        viewModel.setRhiName(QString::fromUtf8(apiName));
+        danji::log::info("Qt Quick RHI: {}", apiName);
         if (api != QSGRendererInterface::Direct3D11) {
             danji::log::error("Expected the Direct3D 11 RHI (ADR-0008)");
         }
     });
     window->show();
+
+    if (!screenshotPath.isEmpty()) {
+        QTimer::singleShot(1100, window, [window, screenshotPath] {
+            const QImage img = window->grabWindow();
+            if (!img.save(screenshotPath)) {
+                danji::log::error("Failed to save screenshot to {}", screenshotPath.toStdString());
+            } else {
+                danji::log::info("Saved Studio UI screenshot to {}", screenshotPath.toStdString());
+            }
+            QCoreApplication::quit();
+        });
+    }
 
     const int code = QGuiApplication::exec();
     danji::log::info("Danji Cam exiting with code {}", code);

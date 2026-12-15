@@ -19,6 +19,14 @@ struct GestureId {
     friend bool operator==(const GestureId&, const GestureId&) = default;
 };
 
+// Catalog entry for the gesture mapping UI (FR-10).
+struct GestureDescriptor {
+    GestureId   id;
+    std::string displayName;   // e.g. "Open palm"
+    std::string description;   // how to perform it
+    bool        supportsHold = false;  // emits Hold events while sustained
+};
+
 enum class GesturePhase : std::uint8_t { Begin, Hold, End };
 
 struct GestureEvent {
