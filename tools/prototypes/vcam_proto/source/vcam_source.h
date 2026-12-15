@@ -11,6 +11,9 @@
 #include <wrl/client.h>
 #include <wrl/implements.h>
 
+#include "source/transport_reader.h"
+#include "test_pattern.h"
+
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -35,29 +38,8 @@ struct ObjectCounter {
 
 class MediaSource;
 
-// ---- Test pattern ---------------------------------------------------------
-struct FrameFormat {
-    GUID     subtype{};  // MFVideoFormat_NV12 or MFVideoFormat_RGB32
-    UINT32   width = 0;
-    UINT32   height = 0;
-    UINT32   rateNumerator = 0;
-    UINT32   rateDenominator = 1;
-};
-
-// Colour bars, a white bar moving 8 px per frame, and the frame number as 32
-// black/white 16x16 blocks in the top-left corner (bit 31 first) so consumers
-// can count drops. The static background is drawn once per format.
-class TestPattern {
-public:
-    void configure(const FrameFormat& format);
-    void render(std::uint64_t frameNumber, BYTE* scanline0, LONG pitch) const;
-
-private:
-    FrameFormat       format_{};
-    UINT32            rowBytes_ = 0;
-    UINT32            rows_ = 0;
-    std::vector<BYTE> background_;
-};
+// P3 step 1: logs the Frame Server host's identity and probes transport channels (once).
+void runSandboxDiagnostics();
 
 // High-resolution waitable timer used to pace delivery to the frame rate.
 class FramePacer {
@@ -79,7 +61,7 @@ class MediaStream final
                           ChainInterfaces<IMFMediaStream2, IMFMediaStream, IMFMediaEventGenerator>,
                           IKsControl> {
 public:
-    HRESULT RuntimeClassInitialize(MediaSource* source, IMFStreamDescriptor* descriptor);
+    HRESULT RuntimeClassInitialize(MediaSource* source, IMFStreamDescriptor* descriptor, DWORD producerSession);
 
     // Source-side control (called with the source lock held).
     HRESULT start(IMFMediaType* type);
@@ -112,13 +94,15 @@ private:
     ComPtr<IMFMediaEventQueue>    queue_;
     MF_STREAM_STATE               state_ = MF_STREAM_STATE_STOPPED;
     FrameFormat                   format_{};
-    TestPattern                   pattern_;
+    TestPattern                   offlinePattern_;
     FramePacer                    pacer_;
-    LONGLONG                      startTime_ = 0;       // MFGetSystemTime at start / resync
-    std::uint64_t                 startFrame_ = 0;      // frame number at startTime_
-    std::uint64_t                 nextScheduled_ = 0;   // next frame number to hand out
-    std::uint64_t                 frameNumber_ = 0;     // frames delivered
-    std::uint64_t                 resyncs_ = 0;
+    TransportReader               reader_;
+    DWORD                         producerSession_ = 0;
+    bool                          wasLive_ = false;
+    bool                          countSkips_ = false;     // false across format switches
+    std::uint64_t                 lastSeq_ = 0;            // last producer frame delivered
+    LONGLONG                      lastDeliveryTime_ = 0;   // MFGetSystemTime
+    std::uint64_t                 frameNumber_ = 0;        // samples delivered (any kind)
     bool                          shutdown_ = false;
 };
 

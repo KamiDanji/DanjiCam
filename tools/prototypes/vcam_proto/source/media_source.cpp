@@ -2,6 +2,7 @@
 #include "source/vcam_source.h"
 
 #include <ksmedia.h>
+#include <dxgi.h>
 
 #include <array>
 #include <vector>
@@ -81,7 +82,14 @@ HRESULT MediaSource::RuntimeClassInitialize(IMFAttributes* activatorAttributes) 
     if (SUCCEEDED(hr)) hr = ::MFCreatePresentationDescriptor(1, descriptors, &descriptor_);
     if (SUCCEEDED(hr)) hr = descriptor_->SelectStream(0);
     if (SUCCEEDED(hr)) {
-        hr = Microsoft::WRL::MakeAndInitialize<MediaStream>(&stream_, this, streamDescriptor.Get());
+        UINT32 count = 0;
+        attributes_->GetCount(&count);
+        UINT32 session = 0;
+        const bool fromAttribute = SUCCEEDED(attributes_->GetUINT32(kProducerSessionAttribute, &session));
+        if (!fromAttribute) session = ::WTSGetActiveConsoleSessionId();
+        log(L"source", L"activator attributes=%u; producer session %lu (%s)", count, session,
+            fromAttribute ? L"from camera attribute" : L"console session fallback");
+        hr = Microsoft::WRL::MakeAndInitialize<MediaStream>(&stream_, this, streamDescriptor.Get(), session);
     }
     log(L"source", L"initialized hr=0x%08X (%zu media types)", hr, kFormats.size());
     return hr;
@@ -211,8 +219,27 @@ STDMETHODIMP MediaSource::GetStreamAttributes(DWORD streamId, IMFAttributes** at
 }
 
 STDMETHODIMP MediaSource::SetD3DManager(IUnknown* manager) {
-    // The prototype delivers CPU samples; a D3D manager is accepted and unused.
-    log(L"source", L"SetD3DManager(%p)", static_cast<void*>(manager));
+    // P3 experiment: does Frame Server hand us a D3D11 device (only offered
+    // when MF_SA_D3D11_AWARE is set)? The prototype still delivers CPU samples.
+    ComPtr<IMFDXGIDeviceManager> dxgi;
+    if (manager != nullptr && SUCCEEDED(manager->QueryInterface(IID_PPV_ARGS(&dxgi)))) {
+        HANDLE device = nullptr;
+        if (SUCCEEDED(dxgi->OpenDeviceHandle(&device))) {
+            ComPtr<IDXGIDevice> dxgiDevice;
+            ComPtr<IDXGIAdapter> adapter;
+            DXGI_ADAPTER_DESC desc{};
+            if (SUCCEEDED(dxgi->GetVideoService(device, IID_PPV_ARGS(&dxgiDevice))) &&
+                SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc))) {
+                log(L"source", L"SetD3DManager: IMFDXGIDeviceManager on \"%s\" (LUID %08lX:%08lX)", desc.Description,
+                    desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart);
+            } else {
+                log(L"source", L"SetD3DManager: IMFDXGIDeviceManager (adapter query failed)");
+            }
+            dxgi->CloseDeviceHandle(device);
+        }
+    } else {
+        log(L"source", L"SetD3DManager(%p): not an IMFDXGIDeviceManager", static_cast<void*>(manager));
+    }
     return S_OK;
 }
 

@@ -3,6 +3,7 @@
 // the frame counter encoded in the test pattern).
 //   danji_vcam_probe [--type N] [--seconds S]
 #include "proto_shared.h"
+#include "test_pattern.h"
 
 #include <mfapi.h>
 #include <mferror.h>
@@ -43,8 +44,8 @@ std::wstring describe(IMFMediaType* type) {
     return text;
 }
 
-// Decodes the 32-bit frame counter from the top-left 16x16 blocks.
-bool decodeCounter(IMFSample* sample, bool nv12, UINT32 width, std::uint32_t* counter) {
+// Decodes the frame number (row 0) and the producer's stamp (row 1).
+bool decodeFrame(IMFSample* sample, bool nv12, UINT32 width, std::uint32_t* counter, std::uint32_t* stamp) {
     ComPtr<IMFMediaBuffer> buffer;
     if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return false;
     ComPtr<IMF2DBuffer> buffer2d;
@@ -58,15 +59,9 @@ bool decodeCounter(IMFSample* sample, bool nv12, UINT32 width, std::uint32_t* co
         scan0 = data;
         pitch = static_cast<LONG>(nv12 ? width : width * 4);  // tightly packed
     }
-    std::uint32_t value = 0;
-    for (int bit = 0; bit < 32; ++bit) {
-        const int x = bit * 16 + 8;
-        const BYTE* row = scan0 + 8 * static_cast<ptrdiff_t>(pitch);
-        const BYTE level = nv12 ? row[x] : row[x * 4 + 1];
-        value = (value << 1) | (level > 128 ? 1U : 0U);
-    }
+    *counter = p4::decodePatternRow(scan0, pitch, nv12, 0);
+    *stamp = p4::decodePatternRow(scan0, pitch, nv12, 1);
     if (is2d) buffer2d->Unlock2D(); else buffer->Unlock();
-    *counter = value;
     return true;
 }
 
@@ -142,9 +137,11 @@ int wmain(int argc, wchar_t** argv) {
     ::QueryPerformanceCounter(&begin);
     std::vector<double> intervalsMs;
     double last = -1;
-    std::uint64_t frames = 0, dropped = 0, gaps = 0;
+    std::uint64_t frames = 0, dropped = 0, gaps = 0, offline = 0, restarts = 0;
     std::uint32_t previous = 0;
     bool havePrevious = false;
+    std::vector<double> latencyMs;
+    double nextProgressMs = 60'000.0;
 
     for (;;) {
         ::QueryPerformanceCounter(&now);
@@ -164,11 +161,25 @@ int wmain(int argc, wchar_t** argv) {
         last = arrival;
         ++frames;
 
-        std::uint32_t counter = 0;
-        if (decodeCounter(sample.Get(), nv12, width, &counter)) {
-            if (havePrevious && counter > previous + 1) dropped += counter - previous - 1;
-            previous = counter;
-            havePrevious = true;
+        std::uint32_t counter = 0, stamp = 0;
+        const std::uint32_t arrival10us = static_cast<std::uint32_t>(p4::nowUs() / 10);
+        if (decodeFrame(sample.Get(), nv12, width, &counter, &stamp)) {
+            if (counter == 0) {
+                ++offline;  // offline frame: no counters
+                havePrevious = false;
+            } else {
+                if (havePrevious && counter > previous + 1) dropped += counter - previous - 1;
+                if (havePrevious && counter < previous) ++restarts;
+                previous = counter;
+                havePrevious = true;
+                const std::uint32_t age10us = arrival10us - stamp;  // modulo 2^32
+                if (age10us < 100'000) latencyMs.push_back(age10us / 100.0);
+            }
+        }
+        if (arrival >= nextProgressMs) {
+            std::wprintf(L"  t=%.0fs frames=%llu dropped=%llu offline=%llu\n", arrival / 1000.0, frames, dropped, offline);
+            std::fflush(stdout);
+            nextProgressMs += 60'000.0;
         }
     }
 
@@ -180,8 +191,15 @@ int wmain(int argc, wchar_t** argv) {
     std::wprintf(L"\nRESULT frames=%llu fps=%.2f dropped=%llu (%.3f%%) stream_ticks=%llu\n", frames, fps,
                  dropped, frames ? 100.0 * dropped / (frames + dropped) : 0.0, gaps);
     std::wprintf(L"       interval ms: p50=%.2f p99=%.2f max=%.2f\n", pct(0.5), pct(0.99), pct(1.0));
-    p4::log(L"probe", L"%s frames=%llu fps=%.2f dropped=%llu p99=%.2fms", describe(chosen.Get()).c_str(),
-            frames, fps, dropped, pct(0.99));
+    std::sort(latencyMs.begin(), latencyMs.end());
+    const auto lat = [&](double q) {
+        return latencyMs.empty() ? 0.0 : latencyMs[static_cast<std::size_t>(q * (latencyMs.size() - 1))];
+    };
+    std::wprintf(L"       end-to-end latency ms (producer publish -> app): p50=%.2f p99=%.2f max=%.2f\n", lat(0.5),
+                 lat(0.99), lat(1.0));
+    std::wprintf(L"       offline frames=%llu producer restarts=%llu\n", offline, restarts);
+    p4::log(L"probe", L"%s frames=%llu fps=%.2f dropped=%llu offline=%llu interval p99=%.2fms latency p50=%.2f p99=%.2f max=%.2fms",
+            describe(chosen.Get()).c_str(), frames, fps, dropped, offline, pct(0.99), lat(0.5), lat(0.99), lat(1.0));
 
     source->Shutdown();
     reader.Reset();

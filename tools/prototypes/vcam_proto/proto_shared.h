@@ -17,6 +17,12 @@ inline constexpr GUID kSourceClsid = {
 inline constexpr wchar_t kSourceClsidString[] = L"{2CEAB0D0-90EB-406B-AEF9-68A04E59F518}";
 inline constexpr wchar_t kFriendlyName[] = L"Danji Cam";
 
+// Set by the producer on the IMFVirtualCamera: its session id, so the source
+// (session 0) knows which session namespace holds the transport.
+// {8E0F1C2A-5B3D-4F6E-9A7B-1C2D3E4F5A6B}
+inline constexpr GUID kProducerSessionAttribute = {
+    0x8e0f1c2a, 0x5b3d, 0x4f6e, {0x9a, 0x7b, 0x1c, 0x2d, 0x3e, 0x4f, 0x5a, 0x6b}};
+
 // Logs live in ProgramData. The source DLL runs inside the Frame Server service
 // (LocalService) and writes its own file: Users may create files there, but a
 // file created by the interactive user is read-only to LocalService.
@@ -42,6 +48,15 @@ inline void log(const wchar_t* tag, const wchar_t* format, ...) {
                now.wSecond, now.wMilliseconds, ::GetCurrentProcessId(), ::GetCurrentThreadId(),
                tag, message);
     ::OutputDebugStringW(line);
+#if defined(P4_SOURCE_DLL)
+    // Inside the Frame Server host the file below cannot be written; the
+    // Application event log can (readable unelevated: Get-WinEvent).
+    static const HANDLE eventSource = ::RegisterEventSourceW(nullptr, L"DanjiCamProto");
+    if (eventSource != nullptr) {
+        const wchar_t* strings[] = {line};
+        ::ReportEventW(eventSource, EVENTLOG_INFORMATION_TYPE, 0, 1000, nullptr, 1, 0, strings, nullptr);
+    }
+#endif
 
     const HANDLE file = ::CreateFileW(kLogFile, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                       nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
