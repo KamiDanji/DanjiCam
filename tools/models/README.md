@@ -34,6 +34,37 @@ python -m venv .venv-models
 .venv-models\Scripts\python tools\models\build_models.py out\models-build --version 1
 ```
 
+## Parity with MediaPipe (M2.3)
+
+`danji_tracking_probe` (built with the tests) runs Danji Cam's whole set-A cascade on one image:
+the real preprocessing shader, then detector, crop and landmarks, as MediaPipe does in IMAGE mode.
+`mediapipe_reference.py` runs MediaPipe's own landmarkers on the same image, and
+`compare_tracking.py` compares the two. Use MediaPipe's test images (the `mediapipe-assets`
+bucket: `portrait.jpg`, `pose.jpg`, `thumb_up.jpg`, `right_hands.jpg`). Keep them in `out/`;
+do not commit them.
+
+```
+py -3.12 -m venv out\p5\venv-mp
+out\p5\venv-mp\Scripts\pip install mediapipe==0.10.21
+out\p5\venv-mp\Scripts\python -I tools\models\mediapipe_reference.py <tasks dir> img.jpg img.mp.json
+out\build\windows-msvc-debug\tools\tracking_probe\danji_tracking_probe.exe img.jpg img.danji.json [--gpu]
+out\p5\venv-mp\Scripts\python -I tools\models\compare_tracking.py img.danji.json img.mp.json
+```
+
+Results on 2026-12-16, CPU provider. On TensorRT-RTX the face mesh and blendshapes are identical
+and `pose` is 1.74 px median; `portrait`'s visible joints come to 1.1 model px.
+
+| Image | Face mesh | Pose | Hands | Blendshapes |
+|---|---|---|---|---|
+| portrait | 0.79 px median, 1.5 px p95 | 1.5 model px median on visible joints (legs out of frame) | – | max diff 0.055 |
+| pose | – | 1.63 px median, 4.6 px p95 | – | – |
+| thumb_up | – | – | 5.9 px median (1.4 px per model px), label correct | – |
+| right_hands | – | – | 2.4 and 2.8 px median, labels correct | – |
+
+Hand points scatter by 1–3 model pixels with no systematic offset. That is the model reacting to small resampling differences, not a decoding error.
+
+One difference remains. On `portrait`, a half-visible hand scores 0.69 hand presence for us but below 0.5 for MediaPipe, so we report a hand that MediaPipe does not.
+
 ## Publishing a new set
 
 1. Bump `--version` and rebuild.

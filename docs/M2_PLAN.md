@@ -78,6 +78,26 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   `%LOCALAPPDATA%\DanjiCam\trt-cache`. M2.4 sets it and loads models on the tracking
   thread, so the output never waits.
 
+- **M2.3a, decoders (2026-12-16).** `src/tracking`:
+  - `detection`: SSD anchors, box decoding and weighted NMS for the face, pose and palm detectors;
+  - `roi`: MediaPipe's crop rules from detections and from the previous frame's landmarks;
+  - `landmarks`: face mesh (478) with head pose, blendshapes to `Expression`, pose with heatmap
+    refinement, hands with anatomical handedness;
+  - `smoothing`: a One-Euro filter in MediaPipe's form.
+
+  Conventions are pinned in `docs/api/tracking.md`. On MediaPipe's test images the cascade matches
+  MediaPipe's own landmarkers (see `tools/models/README.md`, Parity):
+  - face mesh: 0.8 px median;
+  - pose: 1.6 px median;
+  - hands: 1–3 model pixels with no bias;
+  - blendshapes: within 0.055.
+
+  The comparison found three facts used by the pipeline: face presence is a logit, while hand
+  presence, handedness and pose presence are probabilities. The mesh rejects a false face
+  detection (presence 0.000).
+- **M2.3b, next:** the segmentation matte, kept on the GPU (the model's output bound to a D3D12
+  buffer and turned into an R8 matte), then M2.4.
+
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late
   ticks while tracking runs.
