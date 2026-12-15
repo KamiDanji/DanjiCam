@@ -135,7 +135,7 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 - `OutputRouter` holds the atomic `OutputSource` selection. It is the only place the selection is read.
 - `IVideoSink`: `VirtualCameraSink` (M4; transport proven in P3), `PreviewSink` (shared texture to the Qt preview), `NullSink`/`CaptureSink` (tests).
 
-### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. P3 and P4 passed; ADR-0005 awaits acceptance
+### 4.9 Virtual camera (`src/vcam`) — FR-14, FR-15. ADR-0005 accepted after P3 and P4
 - `danjicam_vcam.dll`: a COM media source (`IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl`, `IMFGetService`) that is registered in HKLM and activated by the Frame Server once `danjicam.exe` calls `MFCreateVirtualCamera(... MFVirtualCameraLifetime_System ...)` and `Start()`. **System lifetime is required (P3):** a Session-lifetime camera is removed when the app exits, and open clients fail with `MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED` instead of seeing the offline frame.
 - The Frame Server host is an ordinary svchost: LocalService, session 0, System integrity, no AppContainer, `SeCreateGlobalPrivilege` (P3). The source is also activated in-process by the app when it creates the camera.
 - The source exposes media types 1080p60 NV12 (primary) plus Q-08 extras.
