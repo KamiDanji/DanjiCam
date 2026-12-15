@@ -1,5 +1,5 @@
 # ADR-0006: Windows ML (ONNX Runtime) with TensorRT-RTX, falling back to DirectML
-- Status: **Accepted** (owner, 2026-12-15) after P5. D3D11 interop (P5b) must pass before M2. See `docs/prototypes/P5.md`.
+- Status: **Accepted** (owner, 2026-12-15) after P5. D3D11 interop proven in P5b. See `docs/prototypes/P5.md`.
 - Date: 2026-12-15
 - Requirements: FR-09, FR-16, FR-17, FR-05
 
@@ -22,4 +22,4 @@ Candidates: ORT + CUDA EP, ORT + TensorRT-RTX EP, ORT + DirectML EP, and Windows
 - The model choice (ADR-0007) stays independent of this decision. Both EPs must pass each model's checks.
 - `src/tracking` gets a Windows ML dependency (Windows App SDK ML NuGet package, self-contained). Packaging is updated in M2.
 - R-06 (EP download vs FR-16) is mitigated by the DirectML fallback rather than eliminated.
-- D3D11 → EP input without a CPU round trip (CUDA external memory for TensorRT-RTX, D3D12 shared resources for DirectML) is proven in P5b before M2.
+- D3D11 → EP input without a CPU round trip is proven (P5b), with outputs bit-identical to the readback path. The carrier is a shared D3D11 texture, because D3D11 can't share buffers. One GPU copy per inference goes into the EP's tensor. The DirectML copy needs 256-byte-aligned rows, otherwise a D3D12 compaction pass.

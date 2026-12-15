@@ -103,7 +103,7 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 ### 4.4 Tracking (`danji::tracking`) — FR-09
 - Responsibility: produce a timestamped `TrackingResult` (body, face, hands, expressions, segmentation mask) for a camera frame.
 - Interface: `ITrackingEngine::submit(frame)` (non-blocking, latest-wins) and `latest()`, which returns `shared_ptr<const TrackingResult>`.
-- Internals (private to `src/tracking`): an inference backend adapter wrapping ONNX Runtime **[PENDING P5/P6 for the execution provider and models]**, preprocessing on the GPU (crop, resize, normalize into a tensor-layout buffer), and post-processing (decoding, ROI tracking, temporal smoothing with a One-Euro filter).
+- Internals (private to `src/tracking`): an inference backend adapter wrapping ONNX Runtime from Windows ML: TensorRT-RTX, falling back to DirectML (ADR-0006; models **[PENDING P6]**). Preprocessing runs on the GPU: crop, resize and normalize into a shared D3D11 `R32_FLOAT` texture holding the NHWC tensor. A shared fence hands it to the EP, followed by one GPU copy into the EP's tensor: CUDA external memory for TensorRT-RTX, or D3D12 `CopyTextureRegion` on DirectML's queue (P5b). No CPU round trip, and post-processing (decoding, ROI tracking, temporal smoothing with a One-Euro filter).
 - Model output uses canonical Danji types (`BodyJoint` enum, 21-point hand, `Expression` enum). Model-specific layouts are mapped inside adapters, so the rest of the system does not depend on which model wins (TECHNOLOGY_EVALUATION §6).
 - Rate: decoupled from rendering. Typical rates: body 30 Hz, hands 30 Hz on ROI crops, face 30 Hz on an ROI crop, segmentation 30 Hz.
 - Thread: its own inference thread or threads. Results are published through `LatestValue`.
@@ -211,7 +211,7 @@ sequenceDiagram
 |---|---|
 | Camera NV12 CPU→GPU upload (decoded by Frame Server, ADR-0004) | The camera delivers MJPEG; Frame Server decodes it to NV12 in system memory (P1). 12.4 MB per frame at 2160p30, 3.1 MB at 1080p60. |
 | Output NV12 GPU→CPU (only if the vcam transport is CPU shared memory) | Cross-session transport (P3, option 2). |
-| Small tracking tensors GPU→CPU | Only if the chosen execution provider cannot take D3D11 or CUDA-shared input (P5). |
+| Small tracking *outputs* GPU→CPU (landmarks, blendshapes, scores: a few KB) | CPU post-processing (decoding, One-Euro smoothing). Model *inputs* stay on the GPU (P5b), and segmentation masks stay on the GPU for effects. |
 | Asset upload | Load time only. |
 
 Any other readback is a defect.
