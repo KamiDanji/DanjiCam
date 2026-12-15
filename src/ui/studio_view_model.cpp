@@ -1,5 +1,6 @@
 // Danji Cam — Studio UI view model implementation (EngineController + Subscription bridge).
 #include "studio_view_model.h"
+#include "preset_store.h"
 
 #include <QColor>
 #include <QFileInfo>
@@ -92,11 +93,14 @@ QString outputSourceToString(output::OutputSource src) {
 }  // namespace
 
 StudioViewModel::StudioViewModel(app::EngineController& controller, QString versionText,
-                                 QString adapterName, QObject* parent)
+                                 QString adapterName, QObject* parent,
+                                 std::filesystem::path presetStorePath)
     : QObject(parent),
       controller_(controller),
       versionText_(std::move(versionText)),
-      adapterName_(std::move(adapterName)) {
+      adapterName_(std::move(adapterName)),
+      presetStorePath_(presetStorePath.empty() ? defaultPresetStorePath()
+                                               : std::move(presetStorePath)) {
     availableEffects_ = controller_.availableEffects();
     categories_.append(QStringLiteral("All"));
     std::set<std::string> seen;
@@ -120,6 +124,7 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
         selectedLayerId_ = QString::fromStdString(layerStack_.layers.back().id);
     }
     seedPresetsAndAssets();
+    loadPersistedPresets();
 
     // Subscribe to engine callbacks; marshal cross-thread notifications onto the GUI thread.
     statusSub_ = controller_.onStatusChanged([this](const app::EngineStatus& snap) {
@@ -455,7 +460,7 @@ void StudioViewModel::addLayer(const QString& effectTypeId) {
 
     selectedLayerId_ = QString::fromStdString(layer.id);
     next.layers.push_back(std::move(layer));
-    commitLayerStack(std::move(next));
+    commitLayerStack(std::move(next), QStringLiteral("Add Layer"));
 }
 
 void StudioViewModel::removeLayer(const QString& layerId) {
@@ -465,7 +470,7 @@ void StudioViewModel::removeLayer(const QString& layerId) {
         next.layers, [&target](const vfx::Layer& l) { return l.id == target; });
     if (it == next.layers.end()) return;
     next.layers.erase(it);
-    commitLayerStack(std::move(next));
+    commitLayerStack(std::move(next), QStringLiteral("Remove Layer"));
 }
 
 void StudioViewModel::toggleLayerEnabled(const QString& layerId) {
@@ -474,7 +479,7 @@ void StudioViewModel::toggleLayerEnabled(const QString& layerId) {
     for (auto& layer : next.layers) {
         if (layer.id == target) {
             layer.enabled = !layer.enabled;
-            commitLayerStack(std::move(next));
+            commitLayerStack(std::move(next), QStringLiteral("Toggle Layer"));
             return;
         }
     }
@@ -488,7 +493,7 @@ void StudioViewModel::moveLayer(const QString& layerId, int delta) {
             const int dst = static_cast<int>(i) - delta;
             if (dst >= 0 && dst < static_cast<int>(next.layers.size())) {
                 std::swap(next.layers[i], next.layers[static_cast<std::size_t>(dst)]);
-                commitLayerStack(std::move(next));
+                commitLayerStack(std::move(next), QStringLiteral("Reorder Layer"));
             }
             return;
         }
@@ -501,7 +506,8 @@ void StudioViewModel::setLayerOpacity(const QString& layerId, double opacity) {
     for (auto& layer : next.layers) {
         if (layer.id == target) {
             layer.opacity = std::clamp(static_cast<float>(opacity), 0.f, 1.f);
-            commitLayerStack(std::move(next));
+            commitLayerStack(std::move(next), QStringLiteral("Opacity"),
+                             QStringLiteral("opacity:") + layerId);
             return;
         }
     }
@@ -513,7 +519,7 @@ void StudioViewModel::setLayerBlendMode(const QString& layerId, const QString& b
     for (auto& layer : next.layers) {
         if (layer.id == target) {
             layer.blend = stringToBlendMode(blendMode);
-            commitLayerStack(std::move(next));
+            commitLayerStack(std::move(next), QStringLiteral("Blend Mode"));
             return;
         }
     }
@@ -525,7 +531,7 @@ void StudioViewModel::setLayerAnchor(const QString& layerId, const QString& anch
     for (auto& layer : next.layers) {
         if (layer.id == target) {
             layer.anchor.kind = stringToAnchorKind(anchorKind);
-            commitLayerStack(std::move(next));
+            commitLayerStack(std::move(next), QStringLiteral("Anchor"));
             return;
         }
     }
@@ -564,9 +570,50 @@ void StudioViewModel::setLayerParam(const QString& layerId, const QString& param
             layer.params[key] = static_cast<float>(value.toDouble());
         }
 
-        commitLayerStack(std::move(next));
+        commitLayerStack(std::move(next), QStringLiteral("Parameter"),
+                         QStringLiteral("param:") + layerId + QStringLiteral(":") + paramId);
         return;
     }
+}
+
+QString StudioViewModel::undoLabel() const {
+    return undoStack_.empty() ? QString() : undoStack_.back().label;
+}
+
+QString StudioViewModel::redoLabel() const {
+    return redoStack_.empty() ? QString() : redoStack_.back().label;
+}
+
+void StudioViewModel::undo() {
+    if (undoStack_.empty()) return;
+    HistoryEntry prev = std::move(undoStack_.back());
+    undoStack_.pop_back();
+
+    redoStack_.push_back(HistoryEntry{
+        .stack           = layerStack_,
+        .selectedLayerId = selectedLayerId_,
+        .label           = prev.label,
+    });
+    lastEditKey_.clear();
+    selectedLayerId_ = prev.selectedLayerId;
+    emit historyChanged();
+    controller_.setLayerStack(std::move(prev.stack));
+}
+
+void StudioViewModel::redo() {
+    if (redoStack_.empty()) return;
+    HistoryEntry next = std::move(redoStack_.back());
+    redoStack_.pop_back();
+
+    undoStack_.push_back(HistoryEntry{
+        .stack           = layerStack_,
+        .selectedLayerId = selectedLayerId_,
+        .label           = next.label,
+    });
+    lastEditKey_.clear();
+    selectedLayerId_ = next.selectedLayerId;
+    emit historyChanged();
+    controller_.setLayerStack(std::move(next.stack));
 }
 
 void StudioViewModel::triggerEffect(const QString& layerId) {
@@ -598,7 +645,29 @@ const vfx::Layer* StudioViewModel::findLayer(const QString& layerId) const {
     return nullptr;
 }
 
-void StudioViewModel::commitLayerStack(vfx::LayerStack nextStack) {
+void StudioViewModel::commitLayerStack(vfx::LayerStack nextStack, const QString& historyLabel,
+                                       const QString& coalesceKey) {
+    constexpr std::size_t kMaxHistoryDepth = 64;
+    const auto            now              = std::chrono::steady_clock::now();
+    const bool            coalesce =
+        !coalesceKey.isEmpty() && !undoStack_.empty() && lastEditKey_ == coalesceKey &&
+        (now - lastEditTime_) <= std::chrono::milliseconds(400);
+
+    if (!coalesce) {
+        if (undoStack_.size() >= kMaxHistoryDepth) {
+            undoStack_.erase(undoStack_.begin());
+        }
+        undoStack_.push_back(HistoryEntry{
+            .stack           = layerStack_,
+            .selectedLayerId = selectedLayerId_,
+            .label           = historyLabel.isEmpty() ? QStringLiteral("Edit") : historyLabel,
+        });
+    }
+    lastEditKey_  = coalesceKey;
+    lastEditTime_ = now;
+    redoStack_.clear();
+    emit historyChanged();
+
     // Engine is the source of truth; onLayerStackChanged updates our local snapshot.
     controller_.setLayerStack(std::move(nextStack));
 }
@@ -767,6 +836,60 @@ QVariantList StudioViewModel::cameraControls() const {
     return out;
 }
 
+void StudioViewModel::loadPersistedPresets() {
+    const auto loaded = loadPresetsFromFile(presetStorePath_);
+    if (!loaded.has_value()) {
+        presetStatusMessage_ =
+            QStringLiteral("Could not load saved presets: %1")
+                .arg(QString::fromStdString(loaded.error().message));
+        return;
+    }
+
+    for (const auto& sp : *loaded) {
+        QString id = QString::fromStdString(sp.id);
+        if (id.isEmpty()) {
+            id = QStringLiteral("user.preset_%1").arg(nextPresetNum_++);
+        } else if (id.startsWith(QStringLiteral("user.preset_"))) {
+            bool ok = false;
+            const auto num = id.mid(12).toULongLong(&ok);
+            if (ok && num >= nextPresetNum_) {
+                nextPresetNum_ = num + 1;
+            }
+        }
+        presets_.push_back(PresetEntry{
+            .id          = id,
+            .name        = QString::fromStdString(sp.name),
+            .description = sp.description.empty()
+                               ? QStringLiteral("Custom saved stack (%1 layers).")
+                                     .arg(sp.stack.layers.size())
+                               : QString::fromStdString(sp.description),
+            .builtin     = false,
+            .stack       = sp.stack,
+        });
+    }
+}
+
+void StudioViewModel::persistUserPresets() {
+    std::vector<StoredPreset> userPresets;
+    for (const auto& p : presets_) {
+        if (p.builtin) continue;
+        userPresets.push_back(StoredPreset{
+            .id          = p.id.toStdString(),
+            .name        = p.name.toStdString(),
+            .description = p.description.toStdString(),
+            .stack       = p.stack,
+        });
+    }
+    const auto res = savePresetsToFile(presetStorePath_, userPresets);
+    if (!res.has_value()) {
+        presetStatusMessage_ =
+            QStringLiteral("Failed to save presets: %1")
+                .arg(QString::fromStdString(res.error().message));
+    } else {
+        presetStatusMessage_.clear();
+    }
+}
+
 void StudioViewModel::applyPreset(const QString& presetId) {
     for (const auto& p : presets_) {
         if (p.id == presetId) {
@@ -775,7 +898,7 @@ void StudioViewModel::applyPreset(const QString& presetId) {
             for (auto& layer : copy.layers) {
                 layer.id = "layer_" + std::to_string(nextLayerNum_++);
             }
-            commitLayerStack(std::move(copy));
+            commitLayerStack(std::move(copy), QStringLiteral("Apply Preset"));
             return;
         }
     }
@@ -792,6 +915,7 @@ void StudioViewModel::saveCurrentAsPreset(const QString& name) {
         .builtin     = false,
         .stack       = layerStack_,
     });
+    persistUserPresets();
     emit presetsChanged();
 }
 
@@ -800,7 +924,78 @@ void StudioViewModel::deletePreset(const QString& presetId) {
         presets_, [&presetId](const PresetEntry& p) { return p.id == presetId && !p.builtin; });
     if (it == presets_.end()) return;
     presets_.erase(it);
+    persistUserPresets();
     emit presetsChanged();
+}
+
+bool StudioViewModel::exportPresetToPath(const QString& presetId, const QString& filePath) {
+    const QString trimmedPath = filePath.trimmed();
+    if (trimmedPath.isEmpty()) {
+        presetStatusMessage_ = QStringLiteral("Enter a destination .json file path to export.");
+        emit presetsChanged();
+        return false;
+    }
+
+    const auto it = std::ranges::find_if(
+        presets_, [&presetId](const PresetEntry& p) { return p.id == presetId; });
+    if (it == presets_.end()) {
+        presetStatusMessage_ = QStringLiteral("Preset not found.");
+        emit presetsChanged();
+        return false;
+    }
+
+    const StoredPreset sp{
+        .id          = it->id.toStdString(),
+        .name        = it->name.toStdString(),
+        .description = it->description.toStdString(),
+        .stack       = it->stack,
+    };
+    const auto res = exportPresetToFile(std::filesystem::path(trimmedPath.toStdWString()), sp);
+    if (!res.has_value()) {
+        presetStatusMessage_ =
+            QStringLiteral("Export failed: %1").arg(QString::fromStdString(res.error().message));
+        emit presetsChanged();
+        return false;
+    }
+
+    presetStatusMessage_ = QStringLiteral("Exported '%1'.").arg(it->name);
+    emit presetsChanged();
+    return true;
+}
+
+bool StudioViewModel::importPresetFromPath(const QString& filePath) {
+    const QString trimmedPath = filePath.trimmed();
+    if (trimmedPath.isEmpty()) {
+        presetStatusMessage_ = QStringLiteral("Enter a preset .json file path to import.");
+        emit presetsChanged();
+        return false;
+    }
+
+    const auto res = importPresetFromFile(std::filesystem::path(trimmedPath.toStdWString()));
+    if (!res.has_value()) {
+        presetStatusMessage_ =
+            QStringLiteral("Import failed: %1").arg(QString::fromStdString(res.error().message));
+        emit presetsChanged();
+        return false;
+    }
+
+    const auto& sp = *res;
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("user.preset_%1").arg(nextPresetNum_++),
+        .name        = QString::fromStdString(sp.name),
+        .description = sp.description.empty()
+                           ? QStringLiteral("Imported preset (%1 layers).").arg(sp.stack.layers.size())
+                           : QString::fromStdString(sp.description),
+        .builtin     = false,
+        .stack       = sp.stack,
+    });
+    persistUserPresets();
+    if (presetStatusMessage_.isEmpty()) {
+        presetStatusMessage_ =
+            QStringLiteral("Imported '%1'.").arg(QString::fromStdString(sp.name));
+    }
+    emit presetsChanged();
+    return true;
 }
 
 bool StudioViewModel::importAssetFromPath(const QString& filePath) {

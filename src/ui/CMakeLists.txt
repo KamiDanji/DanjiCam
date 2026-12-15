@@ -1,5 +1,6 @@
 # Danji Cam — Qt 6 Quick Studio UI (FR-03, FR-13, ADR-0008). Owner: Antigravity.
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick)
+find_package(nlohmann_json CONFIG REQUIRED)
 qt_policy(SET QTP0004 NEW)
 
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -7,6 +8,8 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_library(danji_ui STATIC
     d3d11_shared_preview_item.h
     d3d11_shared_preview_item.cpp
+    preset_store.h
+    preset_store.cpp
     shared_texture_consumer.h
     shared_texture_consumer.cpp
     studio_view_model.h
@@ -51,6 +54,7 @@ target_link_libraries(danji_ui
         danji::core
     PRIVATE
         Qt6::GuiPrivate
+        nlohmann_json::nlohmann_json
         danji_warnings)
 
 add_library(danji::ui ALIAS danji_ui)

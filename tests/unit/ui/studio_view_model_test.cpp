@@ -1,11 +1,28 @@
 // Unit tests for StudioViewModel <-> EngineController + Subscription contract (ADR-0008).
+#include "preset_store.h"
 #include "studio_view_model.h"
 #include "synthetic_engine_controller.h"
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+
 namespace danji::ui {
 namespace {
+
+struct ScopedTempPath {
+    std::filesystem::path path;
+    explicit ScopedTempPath(const std::string& name)
+        : path(std::filesystem::temp_directory_path() / name) {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    ~ScopedTempPath() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
 
 TEST(StudioViewModelTest, LoadsInitialEngineSnapshotsAndCatalog) {
     SyntheticEngineController controller;
@@ -94,8 +111,10 @@ TEST(StudioViewModelTest, SubscriptionsCancelSafelyOnViewModelDestruction) {
 }
 
 TEST(StudioViewModelTest, PresetsApplySaveAndDeleteUserPresets) {
+    ScopedTempPath store("danjicam_test_presets_basic.json");
     SyntheticEngineController controller;
-    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
 
     ASSERT_GE(vm.presets().size(), 4);
     vm.applyPreset(QStringLiteral("builtin.sakura_breeze"));
@@ -196,6 +215,100 @@ TEST(StudioViewModelTest, M1CameraStatusTelemetryAndPreferFrameRateToggle) {
 
     vm.setPreferFrameRate(true);
     EXPECT_TRUE(vm.preferFrameRate());
+}
+
+TEST(StudioViewModelTest, UndoRedoLayerEditsAndSliderCoalescing) {
+    ScopedTempPath store("danjicam_test_undo_redo.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    EXPECT_FALSE(vm.canUndo());
+    EXPECT_FALSE(vm.canRedo());
+    const auto initialCount = vm.layers().size();
+
+    // Add a layer -> undo -> redo.
+    vm.addLayer(QStringLiteral("danji.sakura_petals"));
+    ASSERT_EQ(vm.layers().size(), initialCount + 1);
+    EXPECT_TRUE(vm.canUndo());
+    EXPECT_EQ(vm.undoLabel(), QStringLiteral("Add Layer"));
+
+    const QString addedId = vm.selectedLayerId();
+    vm.undo();
+    EXPECT_EQ(vm.layers().size(), initialCount);
+    EXPECT_FALSE(vm.canUndo());
+    EXPECT_TRUE(vm.canRedo());
+    EXPECT_EQ(vm.redoLabel(), QStringLiteral("Add Layer"));
+
+    vm.redo();
+    ASSERT_EQ(vm.layers().size(), initialCount + 1);
+    EXPECT_EQ(vm.selectedLayerId(), addedId);
+    EXPECT_FALSE(vm.canRedo());
+
+    // Rapid slider drags on opacity coalesce into a single undo entry.
+    vm.setLayerOpacity(addedId, 0.80);
+    vm.setLayerOpacity(addedId, 0.55);
+    vm.setLayerOpacity(addedId, 0.30);
+    EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 0.30, 1e-4);
+
+    vm.undo();
+    EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 1.0, 1e-4);
+    EXPECT_TRUE(vm.canRedo());
+
+    // Making a new edit after undo clears the redo stack.
+    vm.setLayerBlendMode(addedId, QStringLiteral("Screen"));
+    EXPECT_FALSE(vm.canRedo());
+    EXPECT_EQ(vm.undoLabel(), QStringLiteral("Blend Mode"));
+}
+
+TEST(StudioViewModelTest, UserPresetsPersistAcrossReloadAndImportExportJson) {
+    ScopedTempPath store("danjicam_test_presets_persist.json");
+    ScopedTempPath exported("danjicam_test_preset_export.json");
+    ScopedTempPath malformed("danjicam_test_preset_bad.json");
+
+    {
+        SyntheticEngineController controller;
+        StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                           store.path);
+        vm.applyPreset(QStringLiteral("builtin.power_up"));
+        const QString topId = vm.selectedLayerId();
+        vm.setLayerOpacity(topId, 0.65);
+        vm.saveCurrentAsPreset(QStringLiteral("Night Stream"));
+        ASSERT_TRUE(std::filesystem::exists(store.path));
+
+        const QString savedId = vm.presets().last().toMap().value(QStringLiteral("id")).toString();
+        EXPECT_TRUE(vm.exportPresetToPath(savedId, QString::fromStdWString(exported.path.wstring())));
+        ASSERT_TRUE(std::filesystem::exists(exported.path));
+    }
+
+    // Reload in a fresh StudioViewModel and verify persisted user preset survived restart.
+    {
+        SyntheticEngineController controller;
+        StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                           store.path);
+        const auto list = vm.presets();
+        ASSERT_GE(list.size(), 5);
+        const auto last = list.last().toMap();
+        EXPECT_EQ(last.value(QStringLiteral("name")).toString(), QStringLiteral("Night Stream"));
+        EXPECT_FALSE(last.value(QStringLiteral("builtin")).toBool());
+        EXPECT_EQ(last.value(QStringLiteral("layerCount")).toInt(), 2);
+
+        vm.applyPreset(last.value(QStringLiteral("id")).toString());
+        EXPECT_NEAR(vm.selectedLayerInfo().value(QStringLiteral("opacity")).toDouble(), 0.65, 1e-3);
+
+        // Import the exported standalone JSON into the store.
+        const auto beforeImport = vm.presets().size();
+        EXPECT_TRUE(vm.importPresetFromPath(QString::fromStdWString(exported.path.wstring())));
+        EXPECT_EQ(vm.presets().size(), beforeImport + 1);
+    }
+
+    // Malformed JSON fails gracefully without crashing.
+    {
+        std::ofstream ofs(malformed.path);
+        ofs << "{ not valid json";
+    }
+    const auto badLoad = loadPresetsFromFile(malformed.path);
+    EXPECT_FALSE(badLoad.has_value());
 }
 
 }  // namespace

@@ -90,10 +90,85 @@ Rectangle {
             }
         }
 
+        // JSON Import / Export path bar
+        Row {
+            width: parent.width
+            spacing: 8
+
+            Rectangle {
+                width: parent.width - importBtn.width - 8
+                height: 28
+                radius: Theme.radiusSm
+                color: Theme.bgInput
+                border.color: presetPathInput.activeFocus ? Theme.cyan : Theme.border
+
+                TextInput {
+                    id: presetPathInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Theme.textPrimary
+                    font.pixelSize: 11
+                    clip: true
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("JSON file path for import / export (e.g. C:\\temp\\look.json)...")
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        visible: presetPathInput.text.length === 0
+                    }
+                }
+            }
+
+            Rectangle {
+                id: importBtn
+                height: 28
+                width: importLbl.implicitWidth + 20
+                radius: Theme.radiusSm
+                color: importArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                border.color: Theme.cyan
+
+                Text {
+                    id: importLbl
+                    anchors.centerIn: parent
+                    text: qsTr("Import JSON")
+                    color: Theme.cyan
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: importArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (root.viewModel.importPresetFromPath(presetPathInput.text)) {
+                            presetPathInput.text = ""
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            visible: root.viewModel.presetStatusMessage.length > 0
+            width: parent.width
+            text: root.viewModel.presetStatusMessage
+            color: root.viewModel.presetStatusMessage.indexOf("failed") >= 0
+                   || root.viewModel.presetStatusMessage.indexOf("Failed") >= 0
+                   || root.viewModel.presetStatusMessage.indexOf("Could not") >= 0
+                   ? Theme.danger : Theme.cyan
+            font.pixelSize: 11
+            elide: Text.ElideRight
+        }
+
         // Preset cards grid
         GridView {
             width: parent.width
-            height: parent.height - 46
+            height: parent.height - (root.viewModel.presetStatusMessage.length > 0 ? 104 : 84)
             cellWidth: 260
             cellHeight: 136
             clip: true
@@ -164,10 +239,10 @@ Rectangle {
 
                         Row {
                             width: parent.width
-                            spacing: 8
+                            spacing: 6
 
                             Rectangle {
-                                width: modelData.builtin ? parent.width : parent.width - 34
+                                width: modelData.builtin ? parent.width - 54 : parent.width - 86
                                 height: 28
                                 radius: Theme.radiusSm
                                 color: applyArea.containsMouse ? Theme.accent : Theme.bgPanel
@@ -187,6 +262,30 @@ Rectangle {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.viewModel.applyPreset(modelData.id)
+                                }
+                            }
+
+                            Rectangle {
+                                width: 48
+                                height: 28
+                                radius: Theme.radiusSm
+                                color: expArea.containsMouse ? Theme.bgCardHover : Theme.bgPanel
+                                border.color: Theme.borderStrong
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: qsTr("JSON")
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+
+                                MouseArea {
+                                    id: expArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.exportPresetToPath(modelData.id, presetPathInput.text)
                                 }
                             }
 
