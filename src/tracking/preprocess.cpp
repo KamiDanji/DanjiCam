@@ -3,7 +3,6 @@
 
 #include "preprocess_CSPreprocess.h"
 
-#include <cmath>
 #include <cstring>
 
 namespace danji::tracking::detail {
@@ -20,35 +19,6 @@ struct alignas(16) Constants {
 static_assert(sizeof(Constants) == 64);
 
 }  // namespace
-
-Roi fullFrameRoi(Size2D source, float aspect) noexcept {
-    const float w = static_cast<float>(source.width), h = static_cast<float>(source.height);
-    Roi roi{.centerX = w * 0.5f, .centerY = h * 0.5f, .width = w, .height = h};
-    if (w / h > aspect) {
-        roi.height = w / aspect;  // pad top and bottom
-    } else {
-        roi.width = h * aspect;   // pad left and right
-    }
-    return roi;
-}
-
-UvAffine roiToUv(const Roi& roi, Size2D tensor, Size2D source) noexcept {
-    const float c = std::cos(roi.rotation), s = std::sin(roi.rotation);
-    const float sx = roi.width / static_cast<float>(tensor.width);   // source pixels per tensor pixel
-    const float sy = roi.height / static_cast<float>(tensor.height);
-    const float iw = 1.f / static_cast<float>(source.width), ih = 1.f / static_cast<float>(source.height);
-    // source = R * ((p - tensor/2) * s) + centre, then divided by the source size.
-    const float ox = roi.centerX - c * roi.width * 0.5f + s * roi.height * 0.5f;
-    const float oy = roi.centerY - s * roi.width * 0.5f - c * roi.height * 0.5f;
-    return {{{c * sx * iw, -s * sy * iw, ox * iw}, {s * sx * ih, c * sy * ih, oy * ih}}};
-}
-
-std::array<float, 2> tensorToSource(const Roi& roi, Size2D tensor, float x, float y) noexcept {
-    const float c = std::cos(roi.rotation), s = std::sin(roi.rotation);
-    const float lx = (x / static_cast<float>(tensor.width) - 0.5f) * roi.width;
-    const float ly = (y / static_cast<float>(tensor.height) - 0.5f) * roi.height;
-    return {roi.centerX + c * lx - s * ly, roi.centerY + s * lx + c * ly};
-}
 
 Result<std::unique_ptr<Preprocessor>> Preprocessor::create(ID3D11Device& device) {
     std::unique_ptr<Preprocessor> p(new Preprocessor());

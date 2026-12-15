@@ -21,8 +21,11 @@ set_property(GLOBAL PROPERTY DANJI_MODELS_DIR "${danji_models_SOURCE_DIR}")
 
 danji_add_subsystem(tracking
     SOURCES
+        detection.cpp
         inference_runtime.cpp
+        landmarks.cpp
         preprocess.cpp
+        roi.cpp
     DEPS
         gpu
     LINK

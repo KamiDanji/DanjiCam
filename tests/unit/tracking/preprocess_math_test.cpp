@@ -59,8 +59,8 @@ TEST(PreprocessMathTest, TensorToSourceInvertsTheSampling) {
     for (const auto& [x, y] : {std::pair{0.f, 0.f}, {224.f, 0.f}, {37.f, 150.f}, {112.f, 112.f}}) {
         const auto uv = apply(m, x, y);
         const auto px = tensorToSource(roi, tensor, x, y);
-        EXPECT_NEAR(uv[0] * 1920, px[0], 1e-2);
-        EXPECT_NEAR(uv[1] * 1080, px[1], 1e-2);
+        EXPECT_NEAR(uv[0] * 1920, px.x, 1e-2);
+        EXPECT_NEAR(uv[1] * 1080, px.y, 1e-2);
     }
 }
 
