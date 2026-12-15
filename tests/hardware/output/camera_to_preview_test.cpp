@@ -95,6 +95,11 @@ TEST(CameraToPreviewTest, BrioReachesThePreviewAt60Hz) {
     std::this_thread::sleep_for(3s);
     const auto after = (*engine)->stats();
     const float cameraFps = (*camera)->deliveredFrameRate();
+    if (const auto gainRange = (*camera)->controlRange(capture::CameraControl::Gain)) {
+        std::printf("prefer frame rate: exposure 2^%d s, gain %d of %d..%d\n",
+                    (*camera)->control(capture::CameraControl::Exposure).value_or(0),
+                    (*camera)->control(capture::CameraControl::Gain).value_or(-1), gainRange->min, gainRange->max);
+    }
 
     // Read the newest preview slot through its shared handle, as the UI does.
     const auto surface = (*preview)->surface();
