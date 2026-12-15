@@ -67,10 +67,13 @@ Dependency rule (enforced by CMake target links):
 ```
 core ← gpu ← capture
 core ← gpu ← tracking ← gesture
-core ← gpu ← vfx ← compositor ← output
+core ← gpu ← tracking ← vfx ← compositor
+core ← gpu ← output              (never → compositor: Clean path independence, §7.2)
 app  → all engine libs           ui → app (Qt only here and in apps/)
 vcam → core (transport protocol only), never → gpu/app/ui
 ```
+
+Enforced twice: by the `DEPS` lists in `src/CMakeLists.txt`, and by `tools/check_dependencies.ps1` on `#include` lines (CTest label `lint`). The check also rejects Qt headers in engine code and Windows headers in core's public headers.
 
 No engine library links Qt. Subsystems interact only through the headers in `include/danji/`.
 

@@ -13,17 +13,29 @@ _Last updated: 2026-12-15_
 | Risks and prototypes | Draft v0.1 (P1–P8 defined, none started) |
 | Dependency and licensing assessment | Draft v0.1 |
 | ADRs 0001–0014 | 0001–0003 and 0008–0014 Accepted. 0004–0007 Proposed, gated on prototypes |
-| Interface headers (`include/danji/**`) | Draft. Syntax-checked with MSVC C++23 `/W4 /WX`. Not yet built by CMake. |
-| API docs (`docs/api/`) | Draft |
-| Build system, CMake, vcpkg, CI | M0 plan approved 2026-12-15. In progress on `agent/claude/core-foundation` |
+| Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
+| API docs (`docs/api/`) | Core, GPU and output updated for the M0 implementation. Other pages are draft. |
+| M0.1 Repo hygiene | Done |
+| M0.2 CMake + presets | Done: 4 presets including `windows-msvc-debug-engine` (no Qt) |
+| M0.3 vcpkg manifest | Done: baseline `b108317a`, triplet `x64-windows-static-md` |
+| M0.4 Qt integration | Done. Qt 6.8.3 at `C:\Qt` (preset default), `windeployqt` runtime deployed |
+| M0.5 `danji_core` | Done: BoundedQueue, LatestValue, log facade, `Error::fromHResult` and tests |
+| M0.6 `danji_gpu` | Done: GpuDevice (hardware/WARP), TexturePool and WARP tests |
+| M0.7 `danji_output` router | Done: router tests, including concurrent toggles |
+| M0.8 Interface targets | Done: one target per subsystem. The dependency rule is enforced by DEPS and by the lint check. |
+| M0.9 App shell | Done. Local Debug build: log shows `Qt Quick RHI: Direct3D 11`, engine adapter RTX 4070, D3D11 debug layer active, clean exit 0 |
+| M0.10 Banned-API check | Done: `tools/check_banned_apis.ps1` plus a seeded-violation test |
+| M0.11 CI | Workflow written and was green on PR #4. **Disabled on GitHub 2026-12-15 (owner decision): verification is local.** `gh workflow enable windows` to restore |
+| M0.12 Docs | Done: `docs/development/BUILDING.md`, API docs, this page |
+| Local verification | `windows-msvc-debug` (full, with app): clean `/W4 /WX` build, 33/33 tests (20 unit, 9 gpu on WARP, 4 lint) |
 
 ## Environment (reference dev machine)
-Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled CMake 3.31.6 and Ninja 1.12.1 (not on PATH) · Windows SDK 10.0.26100 · vcpkg 2026-11-30 at `C:\vcpkg` · NVIDIA RTX 4070 (driver 621.47) · **Qt not installed** · no CUDA toolkit installed.
+Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled CMake 3.31.6 and Ninja 1.12.1 (on PATH in a Developer shell) · Windows SDK 10.0.26100 · vcpkg 2026-11-30 at `C:\vcpkg` · NVIDIA RTX 4070 (driver 621.47) · Qt 6.8.3 msvc2022_64 at `C:\Qt` (aqtinstall, venv `C:\Qt\.aqt-venv`) · no CUDA toolkit installed.
 
 ## Milestones (from CLAUDE.md)
 | # | Milestone | Status |
 |---|---|---|
-| M0 | Architecture, bootstrap, dependencies, CI, Windows build | In progress (docs done; build in progress) |
+| M0 | Architecture, bootstrap, dependencies, CI, Windows build | In review: docs in PR #1, build on `agent/claude/m0-build` |
 | M1 | Camera capture and preview | Not started (needs P1, P7) |
 | M2 | Tracking integration | Not started (needs P5, P6) |
 | M3 | VFX integration | Not started (Antigravity) |
@@ -32,8 +44,9 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M6 | Optimize and release | Not started (needs P8) |
 
 ## Blocking decisions
-None for M0. Qt 6 is not installed on the dev machine, so the app target (M0.4, M0.9) builds in CI until it is.
+None for M0. CI is disabled, so every PR must state its local `ctest` result (INTEGRATION_GUIDE §1). Next: prototypes P4+P3 (virtual camera and Discord), then P1 (Brio modes).
 
 ## Repository state
-- M0 documentation and interface headers are committed on `agent/claude/core-foundation` and are the baseline for Antigravity. They reach `develop` through the M0 PR.
+- M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.
+- M0 build system and foundation libraries: `agent/claude/m0-build` → separate PR into `develop`.
 - The integration workspace `C:\Dev\DanjiCam` has been cleaned of the untracked M0 copies.

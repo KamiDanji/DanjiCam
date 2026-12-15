@@ -1,0 +1,66 @@
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+
+# danji_add_test(<target> <label> SOURCES ... LINK ...)
+function(danji_add_test target label)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LINK" ${ARGN})
+    add_executable(${target} ${ARG_SOURCES})
+    target_link_libraries(${target} PRIVATE GTest::gtest_main ${ARG_LINK})
+    danji_configure_executable(${target})
+    gtest_discover_tests(${target}
+        DISCOVERY_MODE PRE_TEST
+        DISCOVERY_TIMEOUT 30   # first run of a fresh exe can be slow (AV scan)
+        PROPERTIES LABELS ${label} TIMEOUT 60)
+endfunction()
+
+danji_add_test(danji_core_tests unit
+    SOURCES
+        unit/core/bounded_queue_test.cpp
+        unit/core/latest_value_test.cpp
+        unit/core/error_test.cpp
+        unit/core/log_test.cpp
+    LINK danji::core)
+
+danji_add_test(danji_output_tests unit
+    SOURCES unit/output/output_router_test.cpp
+    LINK danji::output)
+
+danji_add_test(danji_gpu_tests gpu
+    SOURCES
+        gpu/gpu_device_test.cpp
+        gpu/texture_pool_test.cpp
+    LINK danji::gpu)
+
+# --- Header self-containment (M0.8): every public header compiles on its own. ---
+file(GLOB_RECURSE danji_public_headers CONFIGURE_DEPENDS
+    RELATIVE "${PROJECT_SOURCE_DIR}/include"
+    "${PROJECT_SOURCE_DIR}/include/danji/*.h")
+set(header_check_sources "")
+foreach(header IN LISTS danji_public_headers)
+    string(MAKE_C_IDENTIFIER "${header}" stem)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/header_check/${stem}.cpp")
+    file(CONFIGURE OUTPUT "${source}" CONTENT "#include <${header}>\n")
+    list(APPEND header_check_sources "${source}")
+endforeach()
+add_library(danji_header_check OBJECT ${header_check_sources})
+target_link_libraries(danji_header_check PRIVATE danji::app danji::vcam danji_warnings)
+
+# --- Lint checks (ADR-0011 banned APIs, ARCHITECTURE §3 dependency rule). ---
+find_program(DANJI_PWSH NAMES pwsh powershell REQUIRED)
+set(lint_dir "${PROJECT_SOURCE_DIR}/tools")
+set(fixture_dir "${CMAKE_CURRENT_SOURCE_DIR}/lint/fixtures")
+
+add_test(NAME lint.banned_apis
+    COMMAND ${DANJI_PWSH} -NoProfile -File "${lint_dir}/check_banned_apis.ps1" -Root "${PROJECT_SOURCE_DIR}")
+add_test(NAME lint.banned_apis_detects_violation
+    COMMAND ${DANJI_PWSH} -NoProfile -File "${lint_dir}/check_banned_apis.ps1" -Root "${fixture_dir}/banned")
+add_test(NAME lint.dependencies
+    COMMAND ${DANJI_PWSH} -NoProfile -File "${lint_dir}/check_dependencies.ps1" -Root "${PROJECT_SOURCE_DIR}")
+add_test(NAME lint.dependencies_detects_violation
+    COMMAND ${DANJI_PWSH} -NoProfile -File "${lint_dir}/check_dependencies.ps1" -Root "${fixture_dir}/deps")
+
+set_tests_properties(lint.banned_apis lint.banned_apis_detects_violation
+                     lint.dependencies lint.dependencies_detects_violation
+    PROPERTIES LABELS lint TIMEOUT 60)
+set_tests_properties(lint.banned_apis_detects_violation lint.dependencies_detects_violation
+    PROPERTIES WILL_FAIL TRUE)

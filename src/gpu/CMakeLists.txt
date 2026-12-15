@@ -1,0 +1,10 @@
+danji_add_subsystem(gpu
+    SOURCES
+        gpu_device.cpp
+        texture_pool.cpp
+    DEPS
+        core
+    LINK
+        d3d11
+        dxgi
+        dxguid)

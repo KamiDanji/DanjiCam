@@ -1,0 +1,27 @@
+---
+# Matches the style of the M0 interface headers.
+BasedOnStyle: Google
+Standard: c++20
+ColumnLimit: 100
+IndentWidth: 4
+AccessModifierOffset: -4
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<danji/'
+    Priority: 2
+  - Regex: '^<(Q|q)[A-Za-z]'
+    Priority: 3
+  - Regex: '^<(windows|d3d|dxgi|mf|wrl|wil)'
+    Priority: 4
+  - Regex: '^<.*\.h>'
+    Priority: 5
+  - Regex: '^<'
+    Priority: 6
+  - Regex: '.*'
+    Priority: 1
+SortIncludes: CaseSensitive
