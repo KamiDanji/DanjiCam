@@ -4,6 +4,7 @@
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -46,6 +47,8 @@ void init(const Options& options) {
     logger->set_level(toSpdlog(options.level));
     logger->flush_on(spdlog::level::warn);
     spdlog::set_default_logger(std::move(logger));
+    // Bounded loss on a crash or forced kill: at most ~1 s of info-level lines.
+    spdlog::flush_every(std::chrono::seconds(1));
 }
 
 void shutdown() noexcept {

@@ -10,7 +10,7 @@ Window {
 
     width: 640
     height: 360
-    visible: true
+    visible: false  // shown from C++ after the RHI probe is connected
     title: qsTr("Danji Cam")
     color: "#15161a"
 

@@ -88,16 +88,23 @@ int main(int argc, char* argv[]) {
         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("DanjiCam", "Main");
 
-    if (auto* window = qobject_cast<QQuickWindow*>(
-            engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst())) {
-        QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window] {
-            const auto api = window->rendererInterface()->graphicsApi();
-            danji::log::info("Qt Quick RHI: {}", graphicsApiName(api));
-            if (api != QSGRendererInterface::Direct3D11) {
-                danji::log::error("Expected the Direct3D 11 RHI (ADR-0008)");
-            }
-        });
+    auto* window = qobject_cast<QQuickWindow*>(
+        engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst());
+    if (window == nullptr) {
+        danji::log::critical("Main.qml did not create a window");
+        danji::log::shutdown();
+        return 1;
     }
+    // Connect before show(): on Windows the scene graph can initialize
+    // synchronously inside show(), so a later connection would miss it.
+    QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window] {
+        const auto api = window->rendererInterface()->graphicsApi();
+        danji::log::info("Qt Quick RHI: {}", graphicsApiName(api));
+        if (api != QSGRendererInterface::Direct3D11) {
+            danji::log::error("Expected the Direct3D 11 RHI (ADR-0008)");
+        }
+    });
+    window->show();
 
     const int code = QGuiApplication::exec();
     danji::log::info("Danji Cam exiting with code {}", code);
