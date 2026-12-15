@@ -7,6 +7,7 @@
 #include <expected>
 #include <source_location>
 #include <string>
+#include <string_view>
 
 namespace danji {
 
@@ -54,6 +55,15 @@ struct Error {
     std::string          message;
     std::int64_t         platformCode = 0;  // e.g. HRESULT; 0 if not applicable
     std::source_location where = std::source_location::current();
+
+    // Converts a failed HRESULT (ADR-0014). `context` says what was attempted;
+    // the system message for `hr` is appended. DXGI device-removed/reset/hung map
+    // to DeviceLost; E_OUTOFMEMORY, E_INVALIDARG and E_NOTIMPL map to
+    // ResourceExhausted, InvalidArgument and Unsupported; the rest to Platform.
+    // Takes int32_t so this header stays free of Windows headers.
+    [[nodiscard]] static Error fromHResult(
+        std::int32_t hr, std::string_view context,
+        std::source_location where = std::source_location::current());
 };
 
 // Subsystem boundaries return Result<T>; exceptions never cross them (ADR-0014).
@@ -64,6 +74,12 @@ using Result = std::expected<T, Error>;
     ErrorCode code, std::string message, std::int64_t platformCode = 0,
     std::source_location where = std::source_location::current()) {
     return std::unexpected<Error>(Error{code, std::move(message), platformCode, where});
+}
+
+[[nodiscard]] inline std::unexpected<Error> makeHResultError(
+    std::int32_t hr, std::string_view context,
+    std::source_location where = std::source_location::current()) {
+    return std::unexpected<Error>(Error::fromHResult(hr, context, where));
 }
 
 }  // namespace danji

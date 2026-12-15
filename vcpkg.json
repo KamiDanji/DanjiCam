@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "danjicam",
+  "version": "0.0.1",
+  "description": "Native Windows virtual camera studio",
+  "builtin-baseline": "b108317a9117d36182ce050ddd3ffba94dd2b7c6",
+  "dependencies": [
+    "gtest",
+    "nlohmann-json",
+    "spdlog",
+    "wil"
+  ]
+}

@@ -1,0 +1,16 @@
+# Engine subsystems. The DEPS lists ARE the dependency rule (ARCHITECTURE §3);
+# tools/check_dependencies.ps1 enforces the same graph on #include lines.
+# No engine target links Qt (ADR-0008).
+
+add_subdirectory(core)
+add_subdirectory(gpu)
+
+# Contract-only subsystems until their milestones land.
+danji_add_subsystem(output     DEPS gpu)        # router is header-only (ADR-0010); never -> compositor (§7.2)
+danji_add_subsystem(capture    DEPS gpu)        # M1
+danji_add_subsystem(tracking   DEPS gpu)        # M2
+danji_add_subsystem(gesture    DEPS tracking)   # M2
+danji_add_subsystem(vfx        DEPS tracking)   # M3 (Antigravity)
+danji_add_subsystem(compositor DEPS vfx)        # M3
+danji_add_subsystem(vcam       DEPS core)       # M4; never -> gpu/app/ui
+danji_add_subsystem(app        DEPS capture tracking gesture vfx compositor output)
