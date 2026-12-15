@@ -148,8 +148,24 @@ StudioViewModel::~StudioViewModel() {
 }
 
 void StudioViewModel::applyStatus(const app::EngineStatus& status) {
+    const bool stateChanged =
+        status_.camera != status.camera ||
+        status_.cameraMode != status.cameraMode ||
+        status_.requestedSource != status.requestedSource ||
+        status_.effectiveSource != status.effectiveSource ||
+        status_.outputFault != status.outputFault ||
+        status_.lastFault != status.lastFault ||
+        status_.virtualCameraConnected != status.virtualCameraConnected ||
+        status_.emergencyHotkey != status.emergencyHotkey ||
+        status_.emergencyHotkeyRegistered != status.emergencyHotkeyRegistered ||
+        status_.emergencyHotkeyDisplay != status.emergencyHotkeyDisplay ||
+        status_.presence != status.presence ||
+        status_.hasBackgroundPlate != status.hasBackgroundPlate;
+
     status_ = status;
-    emit statusChanged();
+    if (stateChanged) {
+        emit statusChanged();
+    }
     emit telemetryChanged();
 }
 

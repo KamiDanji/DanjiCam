@@ -45,10 +45,11 @@ protected:
         auto* preview = static_cast<D3D11SharedPreviewItem*>(item);
         item_         = preview;
         controller_   = preview->engineController();
+        itemVisible_  = preview->isVisible();
     }
 
     void render(QRhiCommandBuffer* /*cb*/) override {
-        if (controller_ == nullptr || !uiDevice5_ || !uiContext4_) {
+        if (!itemVisible_ || controller_ == nullptr || !uiDevice5_ || !uiContext4_) {
             reportActive(false);
             return;
         }
@@ -134,6 +135,7 @@ private:
     SharedTextureConsumer                        consumer_;
     std::uint64_t                                lastFenceValue_ = 0;
     bool                                         lastActive_     = false;
+    bool                                         itemVisible_    = true;
 };
 
 }  // namespace
@@ -146,11 +148,30 @@ D3D11SharedPreviewItem::D3D11SharedPreviewItem(QQuickItem* parent) : QQuickRhiIt
     // M1's PreviewSink publishes its first frame or recovers after camera replug.
     standbyPollTimer_.setInterval(100);
     connect(&standbyPollTimer_, &QTimer::timeout, this, [this] {
-        if (!active_ && viewModel_ != nullptr) {
+        if (!active_ && isVisible() && window() != nullptr && viewModel_ != nullptr) {
             update();
         }
     });
-    standbyPollTimer_.start();
+    syncPolling();
+}
+
+void D3D11SharedPreviewItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickRhiItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged || change == ItemSceneChange) {
+        syncPolling();
+        if (isVisible() && window() != nullptr) {
+            update();
+        }
+    }
+}
+
+void D3D11SharedPreviewItem::syncPolling() {
+    const bool shouldPoll = !active_ && isVisible() && window() != nullptr;
+    if (shouldPoll && !standbyPollTimer_.isActive()) {
+        standbyPollTimer_.start();
+    } else if (!shouldPoll && standbyPollTimer_.isActive()) {
+        standbyPollTimer_.stop();
+    }
 }
 
 QObject* D3D11SharedPreviewItem::viewModel() const {
@@ -178,11 +199,7 @@ app::EngineController* D3D11SharedPreviewItem::engineController() const noexcept
 void D3D11SharedPreviewItem::setActiveState(bool active) {
     if (active_ == active) return;
     active_ = active;
-    if (active_) {
-        standbyPollTimer_.stop();
-    } else {
-        standbyPollTimer_.start();
-    }
+    syncPolling();
     emit activeChanged();
 }
 
