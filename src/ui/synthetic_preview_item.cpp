@@ -297,6 +297,72 @@ void SyntheticPreviewItem::renderSyntheticFrame() {
                 aura.setColorAt(0.7, QColor::fromRgbF(auraCol.redF(), auraCol.greenF(), auraCol.blueF(), 0.08f));
                 aura.setColorAt(1.0, QColor(0, 0, 0, 0));
                 p.fillRect(0, 0, w, h, aura);
+            } else if (layer.effectType == "danji.sakura_petals") {
+                const QColor tint = paramColor(layer.params, "tint_color", QColor(255, 184, 214));
+                const float  wind = paramFloat(layer.params, "wind_strength", 0.35f);
+                const int    cnt  = std::clamp(static_cast<int>(paramFloat(layer.params, "emission_rate", 22.f)), 6, 48);
+                p.setPen(Qt::NoPen);
+                for (int i = 0; i < cnt; ++i) {
+                    const float seed = static_cast<float>(i) * 1.73f;
+                    const float x = std::fmod(hashFloat(i * 19U + 3U) + static_cast<float>(elapsedSec_) * (0.06f + wind * 0.08f) + 2.f, 1.1f) - 0.05f;
+                    const float y = std::fmod(hashFloat(i * 37U + 7U) + static_cast<float>(elapsedSec_) * (0.11f + hashFloat(i * 11U) * 0.07f), 1.1f) - 0.05f;
+                    const float rot = static_cast<float>(elapsedSec_) * 70.f + seed * 57.f;
+                    const float r   = 7.f + hashFloat(i * 53U) * 7.f;
+                    p.save();
+                    p.translate(x * w, y * h);
+                    p.rotate(rot);
+                    QColor c = tint;
+                    c.setAlphaF(std::clamp(0.82f * layer.opacity, 0.f, 1.f));
+                    p.setBrush(c);
+                    p.drawEllipse(QPointF(0.0, 0.0), r, r * (0.45 + 0.35 * std::abs(std::cos(elapsedSec_ * 2.5 + seed))));
+                    p.restore();
+                }
+            } else if (layer.effectType == "danji.starlight_sparkle") {
+                const QColor starCol = paramColor(layer.params, "star_color", QColor(255, 235, 140));
+                const float  speed   = paramFloat(layer.params, "twinkle_speed", 1.4f);
+                const int    cnt     = std::clamp(static_cast<int>(paramFloat(layer.params, "sparkle_count", 40.f)), 8, 48);
+                p.setPen(Qt::NoPen);
+                for (int i = 0; i < cnt; ++i) {
+                    const float ang  = hashFloat(i * 41U + 5U) * 6.283185f;
+                    const float dist = 70.f + hashFloat(i * 73U + 9U) * 190.f;
+                    const float sx   = headX + std::cos(ang) * dist;
+                    const float sy   = headY + 20.f + std::sin(ang) * dist * 0.72f;
+                    const float tw   = 0.5f + 0.5f * std::sin(static_cast<float>(elapsedSec_) * speed * 5.f + i * 1.9f);
+                    const float r    = (6.f + hashFloat(i * 29U) * 10.f) * tw;
+                    QColor c = starCol;
+                    c.setAlphaF(std::clamp(tw * layer.opacity, 0.f, 1.f));
+                    p.setBrush(c);
+                    QPainterPath star;
+                    star.moveTo(sx, sy - r);
+                    star.lineTo(sx + r * 0.22f, sy - r * 0.22f);
+                    star.lineTo(sx + r, sy);
+                    star.lineTo(sx + r * 0.22f, sy + r * 0.22f);
+                    star.lineTo(sx, sy + r);
+                    star.lineTo(sx - r * 0.22f, sy + r * 0.22f);
+                    star.lineTo(sx - r, sy);
+                    star.lineTo(sx - r * 0.22f, sy - r * 0.22f);
+                    star.closeSubpath();
+                    p.drawPath(star);
+                }
+            } else if (layer.effectType == "danji.speedlines") {
+                const float density = paramFloat(layer.params, "line_density", 0.65f);
+                const float inner   = paramFloat(layer.params, "inner_radius", 0.48f) * std::min(w, h) * 0.55f;
+                const int   spokes  = static_cast<int>(28 + density * 44);
+                const auto  invIt   = layer.params.find("inverted");
+                const bool  dark    = (invIt != layer.params.end() && std::holds_alternative<bool>(invIt->second) && std::get<bool>(invIt->second));
+                QColor lineCol      = dark ? QColor(12, 14, 22) : QColor(245, 248, 255);
+                lineCol.setAlphaF(std::clamp(0.55f * layer.opacity, 0.f, 1.f));
+                p.setPen(QPen(lineCol, 2.0));
+                const std::uint32_t tick = static_cast<std::uint32_t>(elapsedSec_ * 14.0);
+                for (int i = 0; i < spokes; ++i) {
+                    const float a   = (static_cast<float>(i) / spokes) * 6.283185f;
+                    const float jit = hashFloat(i * 17U + tick * 31U);
+                    if (jit < 0.35f) continue;
+                    const float r0 = inner + jit * 48.f;
+                    const float r1 = std::hypot(static_cast<float>(w), static_cast<float>(h)) * 0.65f;
+                    p.drawLine(QPointF(headX + std::cos(a) * r0, headY + std::sin(a) * r0),
+                               QPointF(headX + std::cos(a) * r1, headY + std::sin(a) * r1));
+                }
             } else if (layer.effectType == "danji.heart_particles") {
                 const QColor c1 = paramColor(layer.params, "primary_color", QColor(255, 71, 143));
                 const QColor c2 = paramColor(layer.params, "secondary_color", QColor(255, 158, 209));

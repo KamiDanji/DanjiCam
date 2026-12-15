@@ -24,10 +24,12 @@ danji_embed_hlsl(kStarlightSparklesHlsl starlight_sparkles.hlsl generated_starli
 danji_embed_hlsl(kNeonAuraHlsl          neon_aura.hlsl          generated_neon_aura_hlsl.h)
 danji_embed_hlsl(kSpeedlinesHlsl        speedlines.hlsl         generated_speedlines_hlsl.h)
 danji_embed_hlsl(kSoftBloomHlsl         soft_bloom.hlsl         generated_soft_bloom_hlsl.h)
+danji_embed_hlsl(kCustomSpriteHlsl      custom_sprite.hlsl      generated_custom_sprite_hlsl.h)
 
 danji_add_subsystem(vfx
     SOURCES
         shader_compiler.cpp
+        asset_store.cpp
         heart_particle_effect.cpp
         sakura_petal_effect.cpp
         starlight_sparkle_effect.cpp
@@ -37,6 +39,8 @@ danji_add_subsystem(vfx
         tracking
     LINK
         d3d11
-        d3dcompiler)
+        d3dcompiler
+        windowscodecs
+        ole32)
 
 target_include_directories(danji_vfx PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

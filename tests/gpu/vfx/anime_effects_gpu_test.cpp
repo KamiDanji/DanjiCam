@@ -52,7 +52,7 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersResizesAndRecoversOnW
     EffectRegistry registry;
     registerBuiltinEffects(registry);
     const auto allDescriptors = registry.descriptors();
-    ASSERT_EQ(allDescriptors.size(), 6U);
+    ASSERT_EQ(allDescriptors.size(), 7U);
 
     const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
     const auto baseTime = Clock::now();
