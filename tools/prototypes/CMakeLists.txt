@@ -3,3 +3,4 @@
 add_subdirectory(vcam_proto)
 add_subdirectory(p1_capture)
 add_subdirectory(p2_gpu_budget)
+add_subdirectory(p5b_interop)
