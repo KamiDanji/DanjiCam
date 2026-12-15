@@ -1,10 +1,11 @@
-// Danji Cam — WIC-to-D3D11 Custom Asset Store implementation (FR-13).
+// Danji Cam — Thread-safe WIC-to-D3D11 Custom Asset Store implementation (FR-13).
 #include <danji/vfx/asset_store.h>
 
 #include <wincodec.h>
 
 #include <algorithm>
 #include <cwctype>
+#include <utility>
 #include <vector>
 
 namespace danji::vfx {
@@ -22,22 +23,15 @@ bool isAllowedExtension(const std::filesystem::path& path) {
     return ext == L".png" || ext == L".jpg" || ext == L".jpeg" || ext == L".webp";
 }
 
+// Requires COM to be initialized on the caller's thread (UI/control thread).
 Result<DecodedImage> decodeImageWic(const std::filesystem::path& path) {
-    // Ensure COM is initialized on this thread (tolerate already-initialized apartment).
-    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool    shouldUninit = (comHr == S_OK || comHr == S_FALSE);
-    struct ComGuard {
-        bool active;
-        ~ComGuard() {
-            if (active) CoUninitialize();
-        }
-    } guard{shouldUninit};
-
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&factory));
     if (FAILED(hr)) {
-        return makeError(ErrorCode::Platform, "Failed to create WIC imaging factory", hr);
+        return makeError(ErrorCode::Platform,
+                         "Failed to create WIC imaging factory (ensure COM is initialized on caller thread)",
+                         hr);
     }
 
     Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
@@ -75,7 +69,7 @@ Result<DecodedImage> decodeImageWic(const std::filesystem::path& path) {
     }
 
     DecodedImage out;
-    out.size = Size2D{w, h};
+    out.size          = Size2D{w, h};
     const UINT stride = w * 4U;
     out.rgbaPixels.resize(static_cast<std::size_t>(stride) * h);
     hr = converter->CopyPixels(nullptr, stride, static_cast<UINT>(out.rgbaPixels.size()),
@@ -121,6 +115,16 @@ uploadRgbaTexture(ID3D11Device5& device, const DecodedImage& img) {
 
 }  // namespace
 
+ID3D11ShaderResourceView* AssetSnapshot::resolveTexture(std::string_view assetId) const noexcept {
+    if (!table_) return nullptr;
+    const auto it = table_->find(assetId);
+    return it == table_->end() ? nullptr : it->second.srv.Get();
+}
+
+AssetStore::AssetStore() {
+    published_.store(std::make_shared<const Table>());
+}
+
 Result<AssetInfo> AssetStore::importImage(ID3D11Device5& device, const std::filesystem::path& path) {
     std::error_code ec;
     if (path.empty() || !std::filesystem::exists(path, ec) ||
@@ -139,6 +143,7 @@ Result<AssetInfo> AssetStore::importImage(ID3D11Device5& device, const std::file
                          "Asset file size must be between 1 B and 16 MB");
     }
 
+    // Decode & upload outside the lock so readers/writers are never blocked by I/O.
     auto decoded = decodeImageWic(path);
     if (!decoded) {
         return std::unexpected(decoded.error());
@@ -149,6 +154,7 @@ Result<AssetInfo> AssetStore::importImage(ID3D11Device5& device, const std::file
         return std::unexpected(uploaded.error());
     }
 
+    std::scoped_lock lock(writeMutex_);
     AssetInfo info;
     info.id         = "user.asset_" + std::to_string(nextId_++);
     info.name       = path.filename().string();
@@ -160,19 +166,23 @@ Result<AssetInfo> AssetStore::importImage(ID3D11Device5& device, const std::file
     rec.info    = info;
     rec.texture = std::move(uploaded->first);
     rec.srv     = std::move(uploaded->second);
-    records_.emplace(info.id, std::move(rec));
+    workingTable_.emplace(info.id, std::move(rec));
+    published_.store(std::make_shared<const Table>(workingTable_));
     return info;
 }
 
 bool AssetStore::remove(std::string_view assetId) {
-    const auto it = records_.find(assetId);
-    if (it == records_.end()) return false;
-    records_.erase(it);
+    std::scoped_lock lock(writeMutex_);
+    const auto it = workingTable_.find(assetId);
+    if (it == workingTable_.end()) return false;
+    workingTable_.erase(it);
+    published_.store(std::make_shared<const Table>(workingTable_));
     return true;
 }
 
 Result<void> AssetStore::reloadAll(ID3D11Device5& device) {
-    for (auto& [id, rec] : records_) {
+    std::scoped_lock lock(writeMutex_);
+    for (auto& [id, rec] : workingTable_) {
         auto decoded = decodeImageWic(rec.info.sourcePath);
         if (!decoded) return std::unexpected(decoded.error());
         auto uploaded = uploadRgbaTexture(device, *decoded);
@@ -180,28 +190,36 @@ Result<void> AssetStore::reloadAll(ID3D11Device5& device) {
         rec.texture = std::move(uploaded->first);
         rec.srv     = std::move(uploaded->second);
     }
+    published_.store(std::make_shared<const Table>(workingTable_));
     return {};
 }
 
 void AssetStore::releaseGpuResources() noexcept {
-    for (auto& [id, rec] : records_) {
-        rec.srv.Reset();
-        rec.texture.Reset();
+    try {
+        std::scoped_lock lock(writeMutex_);
+        for (auto& [id, rec] : workingTable_) {
+            rec.srv.Reset();
+            rec.texture.Reset();
+        }
+        published_.store(std::make_shared<const Table>(workingTable_));
+    } catch (...) {
+        // Best-effort publish on noexcept teardown.
     }
 }
 
 std::vector<AssetInfo> AssetStore::list() const {
+    auto snap = published_.load();
     std::vector<AssetInfo> out;
-    out.reserve(records_.size());
-    for (const auto& [id, rec] : records_) {
+    if (!snap) return out;
+    out.reserve(snap->size());
+    for (const auto& [id, rec] : *snap) {
         out.push_back(rec.info);
     }
     return out;
 }
 
-ID3D11ShaderResourceView* AssetStore::resolveTexture(std::string_view assetId) const noexcept {
-    const auto it = records_.find(assetId);
-    return it == records_.end() ? nullptr : it->second.srv.Get();
+AssetSnapshot AssetStore::captureSnapshot() const noexcept {
+    return AssetSnapshot(published_.load());
 }
 
 }  // namespace danji::vfx

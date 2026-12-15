@@ -1,24 +1,23 @@
 # src/vfx — VFX Renderer & Shader Requirements
 
-Owner: Antigravity. Contract: `include/danji/vfx/effect.h`, `include/danji/vfx/registry.h`, `docs/api/vfx.md`.
+Owner: Antigravity. Contracts: `include/danji/vfx/effect.h`, `registry.h`, `asset_store.h`, `docs/api/vfx.md`.
 
 ## Shader & Rendering Requirements
 
-1. **Graphics API & Shader Model (ADR-0003)**
-   - Direct3D 11.1 (`ID3D11Device5` / `ID3D11DeviceContext4`), HLSL Shader Model 5.0 (`cs_5_0`, `vs_5_0`, `ps_5_0`).
-   - Shaders live in `resources/shaders/vfx/*.hlsl`, embedded at configure time and compiled during `IEffect::prepare()` via `compileHlsl()` (`d3dcompiler.lib`). Never compile shaders or create GPU objects inside `IEffect::render()`.
+1. **Offline FXC Compilation (ADR-0003)**
+   - Direct3D 11.1 (`ID3D11Device5` / `ID3D11DeviceContext3` deferred context), HLSL Shader Model 5.0 (`cs_5_0`, `vs_5_0`, `ps_5_0`).
+   - All built-in shaders in `resources/shaders/vfx/*.hlsl` are compiled offline at build time by `fxc.exe` (`/WX`, `/O3` in Release, `/Od /Zi` in Debug) into generated C++ bytecode headers.
+   - Shipping builds have **zero** runtime shader compilation cost and **zero** dependency on `d3dcompiler_47.dll` (`DANJI_VFX_HOT_RELOAD=OFF` by default).
 
-2. **Working Format & Blending**
-   - Every effect renders into `ctx.target` (`DXGI_FORMAT_R16G16B16A16_FLOAT`, linear color space, **premultiplied alpha**).
-   - HDR values > 1.0 are supported for anime glow/bloom headroom.
-   - The compositor clears `ctx.target` to `(0, 0, 0, 0)` before calling `IEffect::render(ctx)` and blends the result onto `sceneBelow` using the layer's `opacity` and `BlendMode`.
+2. **Deferred-Context Compose Thread Rules (ADR-0012)**
+   - `IEffect::render()` runs exclusively on the **compose thread** recording into `ID3D11DeviceContext3*` (deferred context). The output thread owns the immediate context so stalled effects can never block emergency Clean output.
+   - `Map` only `D3D11_USAGE_DYNAMIC` buffers with `D3D11_MAP_WRITE_DISCARD` or `D3D11_MAP_NO_OVERWRITE`. No queries, fences, `Flush()`, CPU readbacks, GPU allocations, or heap allocations anywhere in `render()`.
 
-3. **Zero-Allocation / Zero-Readback Steady State**
-   - `render()` must never perform CPU/GPU readbacks or create D3D11 resources.
-   - Constant buffers use `D3D11_USAGE_DYNAMIC` with `D3D11_MAP_WRITE_DISCARD`.
-   - Parameter lookups use `ParamMap` (`std::less<>`) with `std::string_view` keys.
+3. **Thread-Safe Custom Asset Store (`AssetStore` / `AssetSnapshot`, FR-13)**
+   - Control/UI thread calls `importImage()`, `remove()`, `reloadAll()`, and `releaseGpuResources()` (caller initializes COM).
+   - Compose thread captures an immutable `AssetSnapshot` via `captureSnapshot()` once per frame and passes it as `ctx.assets`. `resolveTexture()` is lock-free, allocation-free, and returns a borrowed SRV (or `nullptr` if missing/unloaded).
 
-4. **Built-in Anime GPU Effect Collection (6 Effects)**
+4. **Built-in Anime GPU Effect Collection (7 Effects)**
 
 | Effect `typeId` | Shader (`resources/shaders/vfx/`) | Pipeline | `QualityTier` Scaling |
 |---|---|---|---|
@@ -28,3 +27,4 @@ Owner: Antigravity. Contract: `include/danji/vfx/effect.h`, `include/danji/vfx/r
 | `danji.neon_aura` | `neon_aura.hlsl` | Fullscreen triangle + segmentation matte (`t0`) FBM flames | Resolution-scaled |
 | `danji.speedlines` | `speedlines.hlsl` | Fullscreen triangle radial manga lines (`AnchorKind::Face`) | Resolution-scaled |
 | `danji.soft_bloom` | `soft_bloom.hlsl` | Fullscreen triangle 9-tap bright-pass HDR bloom (`sceneBelow` `t0`) | Resolution-scaled |
+| `danji.custom_sprite` | `custom_sprite.hlsl` | Fullscreen triangle user-imported sprite (`IAssetResolver` `t0`) | Resolution-scaled |

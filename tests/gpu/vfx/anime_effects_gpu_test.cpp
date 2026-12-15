@@ -57,6 +57,9 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersResizesAndRecoversOnW
     const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
     const auto baseTime = Clock::now();
 
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
     for (const auto& desc : allDescriptors) {
         SCOPED_TRACE(desc.typeId);
         auto effect = registry.create(desc.typeId);
@@ -70,12 +73,12 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersResizesAndRecoversOnW
             params.emplace(spec.id, spec.defaultValue);
         }
 
-        // Render 4 frames covering QualityTiers + trigger burst.
+        // Render 4 frames on a deferred context covering QualityTiers + trigger burst.
         for (std::uint64_t f = 0; f < 4; ++f) {
-            gpuDevice.immediateContext().ClearRenderTargetView(outRtv.Get(), clearColor);
+            deferredCtx->ClearRenderTargetView(outRtv.Get(), clearColor);
 
             EffectRenderContext ctx{};
-            ctx.context           = &gpuDevice.immediateContext();
+            ctx.context           = deferredCtx.Get();
             ctx.sceneBelow        = sceneSrv.Get();
             ctx.cameraSrv         = sceneSrv.Get();
             ctx.segmentationSrv   = segSrv.Get();
@@ -92,6 +95,10 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersResizesAndRecoversOnW
             ctx.params            = &params;
 
             effect->render(ctx);
+
+            Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+            ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+            gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
         }
 
         EXPECT_TRUE(effect->resize(gpuDevice.device(), Size2D{640, 360}).has_value());

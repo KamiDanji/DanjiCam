@@ -52,13 +52,16 @@ TEST(HeartParticleEffectGpuTest, PreparesRendersBurstAndRecoversFromReleaseOnWar
     const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
     const auto baseTime = Clock::now();
 
-    // Render across QualityTiers and trigger a one-shot burst.
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
+    // Render across QualityTiers on a deferred context and trigger a one-shot burst.
     const QualityTier tiers[3] = {QualityTier::Low, QualityTier::Medium, QualityTier::High};
     for (std::uint64_t i = 0; i < 6; ++i) {
-        gpuDevice.immediateContext().ClearRenderTargetView(rtv.Get(), clearColor);
+        deferredCtx->ClearRenderTargetView(rtv.Get(), clearColor);
 
         EffectRenderContext ctx{};
-        ctx.context           = &gpuDevice.immediateContext();
+        ctx.context           = deferredCtx.Get();
         ctx.target            = rtv.Get();
         ctx.targetSize        = kSize;
         ctx.tracking          = &tracking;
@@ -74,6 +77,10 @@ TEST(HeartParticleEffectGpuTest, PreparesRendersBurstAndRecoversFromReleaseOnWar
         ctx.params  = &params;
 
         effect->render(ctx);
+
+        Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+        ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+        gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
     }
 
     // Exercise resize(), reset(), and device-loss recovery (release -> prepare).
@@ -83,7 +90,7 @@ TEST(HeartParticleEffectGpuTest, PreparesRendersBurstAndRecoversFromReleaseOnWar
 
     // Rendering while released must safely no-op.
     EffectRenderContext noopCtx{};
-    noopCtx.context    = &gpuDevice.immediateContext();
+    noopCtx.context    = deferredCtx.Get();
     noopCtx.target     = rtv.Get();
     noopCtx.targetSize = kSize;
     effect->render(noopCtx);

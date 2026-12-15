@@ -1,8 +1,9 @@
 // Danji Cam — GPU Heart Particle Effect implementation (Direct3D 11 + HLSL SM 5.0).
 #include "heart_particle_effect.h"
 
-#include "generated_heart_particles_hlsl.h"
-#include "shader_compiler.h"
+#include "heart_particles_cs.h"
+#include "heart_particles_ps.h"
+#include "heart_particles_vs.h"
 
 #include <algorithm>
 #include <array>
@@ -301,34 +302,21 @@ Result<void> HeartParticleEffect::prepare(ID3D11Device5& device, Size2D outputSi
     release();
     outputSize_ = outputSize;
 
-    auto csBlob = compileHlsl(kHeartParticlesHlsl, "heart_particles.hlsl", "CSMain", "cs_5_0");
-    if (!csBlob) {
-        return std::unexpected(csBlob.error());
-    }
-    auto vsBlob = compileHlsl(kHeartParticlesHlsl, "heart_particles.hlsl", "VSMain", "vs_5_0");
-    if (!vsBlob) {
-        return std::unexpected(vsBlob.error());
-    }
-    auto psBlob = compileHlsl(kHeartParticlesHlsl, "heart_particles.hlsl", "PSMain", "ps_5_0");
-    if (!psBlob) {
-        return std::unexpected(psBlob.error());
-    }
-
-    HRESULT hr = device.CreateComputeShader((*csBlob)->GetBufferPointer(),
-                                            (*csBlob)->GetBufferSize(), nullptr, &computeShader_);
+    HRESULT hr = device.CreateComputeShader(kHeartParticlesCs, sizeof(kHeartParticlesCs),
+                                            nullptr, &computeShader_);
     if (FAILED(hr)) {
         release();
         return makeError(ErrorCode::Platform, "CreateComputeShader failed", hr);
     }
 
-    hr = device.CreateVertexShader((*vsBlob)->GetBufferPointer(), (*vsBlob)->GetBufferSize(),
+    hr = device.CreateVertexShader(kHeartParticlesVs, sizeof(kHeartParticlesVs),
                                    nullptr, &vertexShader_);
     if (FAILED(hr)) {
         release();
         return makeError(ErrorCode::Platform, "CreateVertexShader failed", hr);
     }
 
-    hr = device.CreatePixelShader((*psBlob)->GetBufferPointer(), (*psBlob)->GetBufferSize(),
+    hr = device.CreatePixelShader(kHeartParticlesPs, sizeof(kHeartParticlesPs),
                                   nullptr, &pixelShader_);
     if (FAILED(hr)) {
         release();
