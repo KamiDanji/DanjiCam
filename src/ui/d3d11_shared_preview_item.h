@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QQuickRhiItem>
+#include <QTimer>
 
 namespace danji::app {
 class EngineController;
@@ -37,7 +38,8 @@ protected:
 
 private:
     StudioViewModel* viewModel_ = nullptr;
-    bool             active_    = false;
+    QTimer           standbyPollTimer_;
+    bool             active_ = false;
 };
 
 }  // namespace danji::ui

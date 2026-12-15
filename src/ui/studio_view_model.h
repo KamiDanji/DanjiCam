@@ -29,6 +29,10 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(bool cameraConnected READ cameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString cameraName READ cameraName NOTIFY statusChanged)
     Q_PROPERTY(QString cameraModeText READ cameraModeText NOTIFY statusChanged)
+    Q_PROPERTY(QString cameraStatusText READ cameraStatusText NOTIFY statusChanged)
+    Q_PROPERTY(QString cameraStatusLevel READ cameraStatusLevel NOTIFY statusChanged)
+    Q_PROPERTY(double captureFps READ captureFps NOTIFY telemetryChanged)
+    Q_PROPERTY(quint64 droppedFrames READ droppedFrames NOTIFY telemetryChanged)
 
     Q_PROPERTY(bool virtualCameraConnected READ virtualCameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString virtualCameraStatusText READ virtualCameraStatusText NOTIFY statusChanged)
@@ -91,6 +95,10 @@ public:
     [[nodiscard]] bool    cameraConnected() const;
     [[nodiscard]] QString cameraName() const { return cameraName_; }
     [[nodiscard]] QString cameraModeText() const;
+    [[nodiscard]] QString cameraStatusText() const;
+    [[nodiscard]] QString cameraStatusLevel() const;
+    [[nodiscard]] double  captureFps() const { return static_cast<double>(status_.captureFps); }
+    [[nodiscard]] quint64 droppedFrames() const { return status_.droppedFrames; }
 
     [[nodiscard]] bool    virtualCameraConnected() const { return status_.virtualCameraConnected; }
     [[nodiscard]] QString virtualCameraStatusText() const;
@@ -164,8 +172,10 @@ public:
     Q_INVOKABLE bool importAssetFromPath(const QString& filePath);
     Q_INVOKABLE void removeAsset(const QString& assetId);
     Q_INVOKABLE void selectCamera(const QString& symbolicLink);
+    Q_INVOKABLE void refreshCameras();
     Q_INVOKABLE void selectCameraMode(int modeIndex);
     Q_INVOKABLE void setCameraControl(const QString& controlName, int value);
+    Q_INVOKABLE void applyPrefer60FpsExposure();
     Q_INVOKABLE void setEmergencyHotkeyPreset(const QString& displayText, int modifiers, int virtualKey);
 
     Q_INVOKABLE bool addGestureMapping(const QString& gestureId, const QString& phase,

@@ -159,17 +159,18 @@ Item {
                 clip: true
                 border.color: Theme.borderStrong
 
-                D3D11SharedPreview {
-                    id: liveSharedPreview
-                    anchors.fill: parent
-                    viewModel: root.viewModel
-                    visible: active
-                }
-
                 SyntheticPreview {
                     anchors.fill: parent
                     viewModel: root.viewModel
                     visible: !liveSharedPreview.active
+                }
+
+                // Kept visible so Qt Quick creates its RHI renderer; fades in once live frames arrive.
+                D3D11SharedPreview {
+                    id: liveSharedPreview
+                    anchors.fill: parent
+                    viewModel: root.viewModel
+                    opacity: active ? 1.0 : 0.0
                 }
 
                 // User Emergency Clean-Camera banner (distinct from OutputFault per §7.4)
