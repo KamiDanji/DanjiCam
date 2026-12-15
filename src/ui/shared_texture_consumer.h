@@ -30,7 +30,8 @@ public:
                                            const app::PreviewSurface& surface);
 
     // GPU-waits on frame.fenceValue and copies the published slot into dstTexture.
-    // Returns false if the surface is not open, generation mismatches, or slot is out of range.
+    // Returns false if the surface is not open, generation mismatches, slot is out
+    // of range, or dstTexture's size/DXGI format family is not copy-compatible.
     [[nodiscard]] bool copyFrame(ID3D11DeviceContext4& uiContext, const app::PreviewFrame& frame,
                                  ID3D11Texture2D& dstTexture) noexcept;
 
@@ -39,11 +40,13 @@ public:
     [[nodiscard]] bool          isOpen() const noexcept { return open_; }
     [[nodiscard]] std::uint64_t generation() const noexcept { return generation_; }
     [[nodiscard]] Size2D        surfaceSize() const noexcept { return size_; }
+    [[nodiscard]] DXGI_FORMAT   surfaceFormat() const noexcept { return format_; }
 
 private:
     std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, app::kPreviewSlots> slots_{};
     Microsoft::WRL::ComPtr<ID3D11Fence>                                     fence_;
     Size2D                                                                  size_{};
+    DXGI_FORMAT                                                             format_     = DXGI_FORMAT_UNKNOWN;
     std::uint64_t                                                           generation_ = 0;
     bool                                                                    open_       = false;
 };

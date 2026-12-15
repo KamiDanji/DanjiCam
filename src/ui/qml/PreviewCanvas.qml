@@ -159,9 +159,17 @@ Item {
                 clip: true
                 border.color: Theme.borderStrong
 
+                D3D11SharedPreview {
+                    id: liveSharedPreview
+                    anchors.fill: parent
+                    viewModel: root.viewModel
+                    visible: active
+                }
+
                 SyntheticPreview {
                     anchors.fill: parent
                     viewModel: root.viewModel
+                    visible: !liveSharedPreview.active
                 }
 
                 // User Emergency Clean-Camera banner (distinct from OutputFault per §7.4)
