@@ -39,7 +39,7 @@
 | DirectXMath | Windows SDK | Math | MIT | Header-only | Adopt |
 | libjpeg-turbo | vcpkg (feature `prototypes` only) | MJPEG decode (P1 prototype) | IJG + BSD-3 + zlib | Static | **Not adopted** (P1: Frame Server NV12 at equal cost). Fallback only |
 
-## 4. ML runtime candidates (P5 measured; ADR-0006 proposed: Windows ML + TensorRT-RTX catalog EP + DirectML)
+## 4. ML runtime (ADR-0006 accepted: Windows ML + TensorRT-RTX catalog EP + DirectML fallback)
 
 | Candidate | License | Redistribution | Size impact | Notes |
 |---|---|---|---|---|

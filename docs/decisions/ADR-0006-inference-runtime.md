@@ -1,12 +1,12 @@
 # ADR-0006: Windows ML (ONNX Runtime) with TensorRT-RTX, falling back to DirectML
-- Status: **Proposed — P5 measured (2026-12-15), awaiting owner acceptance.** D3D11 interop (P5b) must pass before M2. See `docs/prototypes/P5.md`.
+- Status: **Accepted** (owner, 2026-12-15) after P5. D3D11 interop (P5b) must pass before M2. See `docs/prototypes/P5.md`.
 - Date: 2026-12-15
 - Requirements: FR-09, FR-16, FR-17, FR-05
 
 ## Context
 Candidates: ORT + CUDA EP, ORT + TensorRT-RTX EP, ORT + DirectML EP, and Windows ML. Windows ML is ORT-based with OS-managed EPs that are downloaded at runtime and need Win11 24H2+ for hardware EPs. Details are in TECHNOLOGY_EVALUATION §5.
 
-## Decision (proposed after P5)
+## Decision
 - All tracking models use the ONNX format. Inference code targets the ONNX Runtime C++ API behind a private backend adapter in `src/tracking`, which is not a public abstraction.
 - Runtime: **Windows ML, deployed self-contained** (about 41 MB: ONNX Runtime plus DirectML). It supports Windows 11 22H2+, so Q-02 is unchanged.
 - EP order:
