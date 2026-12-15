@@ -36,6 +36,27 @@ struct NativeType {
 // units: floor(log2(1 / fps)). 60 fps -> -6 (15.6 ms), 30 fps -> -5 (31.3 ms).
 [[nodiscard]] int frameRateExposure(FrameRate rate) noexcept;
 
+// Mean of a sparse grid of Y samples (0-255): cheap enough for every few frames.
+[[nodiscard]] float meanLuma(const std::byte* y, std::uint32_t pitch, Size2D size) noexcept;
+
+// Auto exposure capped at the frame period (PreferFrameRate). With manual
+// exposure the Brio stops managing gain, so the source runs this loop itself.
+struct ExposureSetting {
+    long exposure = 0;  // log2 seconds
+    long gain = 0;
+    friend constexpr bool operator==(const ExposureSetting&, const ExposureSetting&) = default;
+};
+struct ExposureLimits {
+    long exposureMin = 0, exposureMax = 0;  // exposureMax = the frame-period cap
+    long gainMin = 0, gainMax = 0;
+};
+inline constexpr float kTargetLuma = 110.f;
+// One step toward `target`. Too dark: longer exposure up to the cap, then more
+// gain. Too bright: less gain, then shorter exposure. nullopt inside the dead
+// band or when the limits are reached.
+[[nodiscard]] std::optional<ExposureSetting> autoExposureStep(ExposureSetting current, const ExposureLimits& limits,
+                                                              float meanLuma, float target = kTargetLuma) noexcept;
+
 // USB IDs from a device symbolic link ("...usb#vid_046d&pid_085e&..."). 0 if absent.
 struct UsbIds {
     std::uint16_t vendor = 0;

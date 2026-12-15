@@ -18,7 +18,12 @@
   - `start()` matches on size and rate and always outputs NV12.
 - Controls: `IAMCameraControl` / `IAMVideoProcAmp`.
   - `*Auto` controls are 0/1 flags of their value control.
-  - `PreferFrameRate` (0/1) turns auto-exposure priority off and sets manual exposure to `floor(log2(1/fps))`. It restores the previous settings when turned off or when the source is destroyed. Settings persist in the camera for every app.
+  - `PreferFrameRate` (0/1) turns auto-exposure priority off and caps exposure at `floor(log2(1/fps))`. Manual exposure stops the Brio's own gain control (the image went black in a dim room), so the source then runs its own auto exposure about every 300 ms:
+    - it measures the mean luma of a sparse 32×18 grid on every 4th frame;
+    - when too dark, it lengthens exposure up to the cap, then raises gain;
+    - when too bright, it lowers gain, then shortens exposure.
+    
+    It restores the previous exposure, priority and gain when turned off or when the source is destroyed. Settings persist in the camera for every app. In a dim room the gain reaches its maximum and the image stays dark: holding the frame rate costs light.
   - The background plate (FR-12) needs the exposure and white-balance locks.
 - `deliveredFrameRate()` is measured over the last second. If it is below the mode's rate, the camera is lengthening exposure (R-03b). Suggest `PreferFrameRate`.
 - Status transitions: `Stopped → Starting → Running`, and `Running →` one of:
