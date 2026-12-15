@@ -1,8 +1,54 @@
 # app — `include/danji/app/engine_controller.h`
 
-- This is the only engine API used by the Qt UI (ADR-0008). It is thread-safe. Commands are queued, and `status()` returns a snapshot.
-- `onStatusChanged` fires on an engine thread. The UI marshals to the GUI thread (`QMetaObject::invokeMethod` with a queued connection).
-- Camera: `cameras`, `selectCamera`, `cameraModes` and `setCameraMode` drive the mode picker. `cameraControlRange`, `cameraControl` and `setCameraControl` drive the controls panel (FR-06). Exposure and white balance are locked by setting `ExposureAuto`/`WhiteBalanceAuto` to 0 before the background plate is captured. The UI never touches `ICameraSource` directly.
-- `captureBackgroundPlate` is marshalled to the compose thread (see compositor.md).
-- `setOutputSource` is the UI path of the emergency toggle. The hotkey path calls `OutputRouter` directly so it does not depend on the UI thread.
-- `EngineStatus` exposes both `requestedSource` and `effectiveSource`. The UI must always show the effective source (EM acceptance criterion 5).
+`EngineController` is the only engine API used by the Qt UI (ADR-0008). It is owned by Claude, and Antigravity is its primary consumer and co-reviewer. Revision 2 implements issue #3.
+
+## Threading and callbacks
+- Thread-safe. Commands are queued to the engine, and queries return snapshots.
+- Callbacks (`onStatusChanged`, `onLayerStackChanged`) run on an engine thread. The UI marshals them to the GUI thread (`QMetaObject::invokeMethod`, queued connection).
+- Both return a `danji::Subscription` (core.md). Destroying it, for example in a `QObject` destructor, guarantees the callback is not running and never runs again, so teardown cannot hit a use-after-free. Cancelling from inside the callback is allowed and does not deadlock.
+
+## Camera (FR-06, FR-07)
+- `cameras`, `selectCamera`, `cameraModes` and `setCameraMode` drive the mode picker.
+- `cameraControlRange`, `cameraControl` and `setCameraControl` drive the controls panel. A `nullopt` range means the camera does not support that control. Exposure and white balance are locked by setting `ExposureAuto`/`WhiteBalanceAuto` to 0. Do this before capturing the background plate.
+- The UI never touches `ICameraSource` directly.
+- The synthetic test camera (`SyntheticCameraSource`, M1) appears in `cameras()` as "Danji Synthetic Camera" when the developer setting `engine.syntheticCamera` is on. The default is on in Debug builds and off in Release. UI work can use it without a Brio.
+
+## Output and the emergency toggle (FR-20, EM-01..04)
+- `setOutputSource` is the UI path of the emergency toggle. The hotkey path calls `OutputRouter` directly, so it never depends on the UI thread.
+- `EngineStatus` has three output fields: `requestedSource` (the user's choice), `effectiveSource` (what is emitted) and `outputFault`.
+  - The UI must always show `effectiveSource`.
+  - `outputFault` separates automatic fallback (`Degraded`, `Latched`, ARCHITECTURE §7.4) from the user's emergency choice. These must never be presented as the same thing.
+  - Selecting Processed clears a `Latched` fault.
+- `emergencyHotkey`, `emergencyHotkeyRegistered` and `emergencyHotkeyDisplay` report the hotkey. When registration fails because another app owns the combination, the UI warns and offers a rebind through `setEmergencyHotkey`. If the rebind also fails (`DeviceBusy`), the previous binding stays active. The engine never changes the binding on its own (ADR-0011).
+
+## Effects and layers (FR-11, FR-13)
+- `availableEffects()` lists `vfx::EffectDescriptor`s for the Effect Library without creating GPU resources.
+- `layerStack()` returns the current stack, which is used to load persisted layers at startup.
+- `onLayerStackChanged` fires for every change, whatever its source: UI, gesture actions (`ToggleLayer`, `SetLayerParam`, `SwitchPreset`) or preset loads. The UI should treat the engine's stack as the source of truth, and re-render from the callback instead of mirroring its own edits.
+- `triggerEffect(layerId)` behaves exactly like the `TriggerEffect` gesture action.
+
+## Gestures (FR-10)
+- `availableGestures()` returns the recognizer's catalog (`gesture::GestureDescriptor`).
+- `gestureMappings()` and `setGestureMappings()` read and replace the user's mappings. The emergency toggle is not a mappable action (Q-05).
+
+## Disappearance (FR-12)
+- `requestDisappear` / `requestReappear` latch requests in the compositor.
+- `captureBackgroundPlate` and `clearBackgroundPlate` are marshalled to the compose thread.
+- `EngineStatus::presence` and `hasBackgroundPlate` report the state.
+
+## Live preview: provisional until P7
+The preview shows the post-router output, which is what the virtual camera emits.
+
+- The engine renders it into `kPreviewSlots` (3) shared textures and signals a shared `ID3D11Fence`.
+- **Once per `generation`:** the UI calls `previewSurface()` and opens the NT handles on its own D3D11 device (`ID3D11Device1::OpenSharedResource1`, `ID3D11Device5::OpenSharedFence`). The handles are engine-owned. The UI must not close them, and reopens when `generation` changes (device loss or resize).
+- **Each UI frame** (from `QQuickRhiItem` render/sync):
+  1. call `latestPreviewFrame()`;
+  2. if `generation` matches, GPU-wait for `fenceValue` (`ID3D11DeviceContext4::Wait`);
+  3. copy `textures[slot]` into the UI's own texture straight away.
+  
+  The engine does not rewrite a slot until 2 newer frames have been published, which leaves at least about 33 ms at 60 fps for the copy.
+- `setPreviewEnabled(false)` stops preview rendering, for example while minimized during gaming (FR-17). Virtual camera output is unaffected.
+- P7 decides whether this stays as is or moves to a native child swap chain. If it changes, this section and the header change with it.
+
+## Planned
+- Custom asset import (`importAsset`, `assets`, `removeAsset`) arrives with the asset library (M5) and will be specified together with Antigravity.

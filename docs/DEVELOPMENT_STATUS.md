@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-15_
 
-## Current milestone: M0 — Architecture & foundation
+## Current milestone: M0 complete (2026-12-15). Next: interface revision (issue #3), then prototypes
 
 | Item | Status |
 |---|---|
@@ -14,7 +14,7 @@ _Last updated: 2026-12-15_
 | Dependency and licensing assessment | Draft v0.1 |
 | ADRs 0001–0014 | 0001–0003 and 0008–0014 Accepted. 0004–0007 Proposed, gated on prototypes |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
-| API docs (`docs/api/`) | Core, GPU and output updated for the M0 implementation. Other pages are draft. |
+| API docs (`docs/api/`) | Core, GPU and output match the M0 implementation. `EngineController` rev 2 (issue #3) is in review. The others are draft. |
 | M0.1 Repo hygiene | Done |
 | M0.2 CMake + presets | Done: 4 presets including `windows-msvc-debug-engine` (no Qt) |
 | M0.3 vcpkg manifest | Done: baseline `b108317a`, triplet `x64-windows-static-md` |
@@ -35,7 +35,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 ## Milestones (from CLAUDE.md)
 | # | Milestone | Status |
 |---|---|---|
-| M0 | Architecture, bootstrap, dependencies, CI, Windows build | In review: docs in PR #1, build on `agent/claude/m0-build` |
+| M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
 | M1 | Camera capture and preview | Not started (needs P1, P7) |
 | M2 | Tracking integration | Not started (needs P5, P6) |
 | M3 | VFX integration | Not started (Antigravity) |
@@ -48,5 +48,6 @@ None for M0. CI is disabled, so every PR must state its local `ctest` result (IN
 
 ## Repository state
 - M0 documentation and interface headers: `agent/claude/core-foundation` → PR #1 → `develop`. This is the baseline for Antigravity.
-- M0 build system and foundation libraries: `agent/claude/m0-build` → separate PR into `develop`.
+- M0 build system and foundation libraries: merged via PR #4.
+- Open: issue #3 (EngineController additions, Claude) and issue #5 (restore the deferred-context contract in `vfx/effect.h`, Antigravity).
 - The integration workspace `C:\Dev\DanjiCam` has been cleaned of the untracked M0 copies.
