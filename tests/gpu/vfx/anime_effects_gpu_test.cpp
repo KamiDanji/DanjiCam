@@ -348,5 +348,110 @@ TEST(AnimeEffectsGpuTest, AnchoredEffectsFollowTrackingPositionAndFallbackCleanl
     EXPECT_EQ(gpuDevice.removedReason(), S_OK);
 }
 
+TEST(AnimeEffectsGpuTest, SteadyStateMultiLayerStackStressAndResizeOnWarp) {
+    auto deviceRes = gpu::GpuDevice::create({.adapter = gpu::AdapterPreference::Warp,
+                                             .debugLayer = false,
+                                             .videoSupport = false});
+    ASSERT_TRUE(deviceRes.has_value()) << deviceRes.error().message;
+    auto& gpuDevice = **deviceRes;
+
+    constexpr Size2D kSmall{160, 90};
+    constexpr Size2D kLarge{320, 180};
+    gpu::TexturePool pool(gpuDevice.device(), 4);
+
+    auto makeTarget = [&](Size2D sz, std::uint64_t fid) {
+        auto frame = pool.acquire(gpu::TextureDesc{.size = sz, .format = gpu::PixelFormat::RGBA16F},
+                                  FrameId{fid}, Clock::now());
+        EXPECT_TRUE(frame.has_value());
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+        EXPECT_HRESULT_SUCCEEDED(
+            gpuDevice.device().CreateRenderTargetView((*frame)->texture.Get(), nullptr, &rtv));
+        return std::pair{std::move(*frame), std::move(rtv)};
+    };
+
+    auto [smallFrame, smallRtv] = makeTarget(kSmall, 100);
+    auto [largeFrame, largeRtv] = makeTarget(kLarge, 101);
+    auto [sceneFrame, sceneRtv] = makeTarget(kSmall, 102);
+
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneSrv;
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateShaderResourceView(sceneFrame->texture.Get(), nullptr, &sceneSrv));
+    const float hdrColor[4] = {1.1f, 0.9f, 1.05f, 1.0f};
+    gpuDevice.immediateContext().ClearRenderTargetView(sceneRtv.Get(), hdrColor);
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
+    EffectRegistry registry;
+    registerBuiltinEffects(registry);
+
+    const std::array<std::string_view, 4> kStackIds = {
+        "danji.soft_bloom", "danji.neon_aura", "danji.heart_particles", "danji.magic_circle"};
+    std::vector<std::unique_ptr<IEffect>> stack;
+    std::vector<Anchor>                   anchors;
+    for (auto id : kStackIds) {
+        auto fx = registry.create(id);
+        ASSERT_NE(fx, nullptr);
+        ASSERT_TRUE(fx->prepare(gpuDevice.device(), kSmall).has_value());
+        const auto* desc = registry.findDescriptor(id);
+        ASSERT_NE(desc, nullptr);
+        stack.push_back(std::move(fx));
+        anchors.push_back(desc->defaultAnchor);
+    }
+
+    const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
+    const auto  baseTime      = Clock::now();
+
+    auto runFrames = [&](ID3D11RenderTargetView* rtv, Size2D sz, std::uint64_t startFrame,
+                         std::uint64_t count) {
+        for (std::uint64_t i = 0; i < count; ++i) {
+            const std::uint64_t f = startFrame + i;
+            deferredCtx->ClearRenderTargetView(rtv, clearColor);
+            for (std::size_t idx = 0; idx < stack.size(); ++idx) {
+                EffectRenderContext ctx{};
+                ctx.context           = deferredCtx.Get();
+                ctx.sceneBelow        = sceneSrv.Get();
+                ctx.cameraSrv         = sceneSrv.Get();
+                ctx.target            = rtv;
+                ctx.targetSize        = sz;
+                ctx.outputTime        = baseTime + std::chrono::milliseconds(16 * f);
+                ctx.deltaTime         = std::chrono::milliseconds(16);
+                ctx.frameIndex        = f;
+                ctx.triggerGeneration = (f % 3 == 0) ? (f / 3) : 0U;
+                ctx.timeSinceTrigger  = std::chrono::milliseconds(16 * (f % 3));
+                ctx.quality           = static_cast<QualityTier>(f % 3);
+                ctx.anchor            = anchors[idx];
+                stack[idx]->render(ctx);
+            }
+            Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+            ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+            gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
+        }
+    };
+
+    // 1. Steady-state 6 frames at initial size.
+    runFrames(smallRtv.Get(), kSmall, 1, 6);
+    const PixelStats stats1 = inspectRgba16fTarget(
+        gpuDevice.device(), gpuDevice.immediateContext(), *smallFrame->texture.Get(), kSmall);
+    EXPECT_EQ(stats1.nonFiniteCount, 0U);
+    EXPECT_GT(stats1.visiblePixels, 0U);
+
+    // 2. Dynamic resize transition (simulating 1080p -> 4K mode switch) + reset.
+    for (auto& fx : stack) {
+        ASSERT_TRUE(fx->resize(gpuDevice.device(), kLarge).has_value());
+        fx->reset();
+    }
+    runFrames(largeRtv.Get(), kLarge, 10, 4);
+    const PixelStats stats2 = inspectRgba16fTarget(
+        gpuDevice.device(), gpuDevice.immediateContext(), *largeFrame->texture.Get(), kLarge);
+    EXPECT_EQ(stats2.nonFiniteCount, 0U);
+    EXPECT_GT(stats2.visiblePixels, 0U);
+
+    for (auto& fx : stack) {
+        fx->release();
+    }
+    EXPECT_EQ(gpuDevice.removedReason(), S_OK);
+}
+
 }  // namespace
 }  // namespace danji::vfx

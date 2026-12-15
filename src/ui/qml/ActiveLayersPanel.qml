@@ -152,12 +152,21 @@ Rectangle {
                             }
                         }
 
-                        // Up / Down / Remove actions
+                        // Duplicate / Up / Down / Remove actions
                         Row {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
 
+                            Rectangle {
+                                width: 22; height: 20; radius: 4
+                                color: Theme.bgPanel; border.color: Theme.border
+                                Text { anchors.centerIn: parent; text: "+"; color: Theme.cyan; font.pixelSize: 11; font.bold: true }
+                                MouseArea {
+                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.viewModel.duplicateLayer(modelData.id)
+                                }
+                            }
                             Rectangle {
                                 width: 20; height: 20; radius: 4
                                 color: Theme.bgPanel; border.color: Theme.border
@@ -211,13 +220,48 @@ Rectangle {
         }
 
         // Auto-generated VFX Parameter Inspector (driven by ParamSpec)
-        Text {
-            text: root.viewModel.selectedLayerInfo.displayName
-                  ? qsTr("Inspector · %1").arg(root.viewModel.selectedLayerInfo.displayName)
-                  : qsTr("Inspector · Select a Layer")
-            color: Theme.textPrimary
-            font.pixelSize: 12
-            font.bold: true
+        Item {
+            width: parent.width
+            height: 22
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.viewModel.selectedLayerInfo.displayName
+                      ? qsTr("Inspector · %1").arg(root.viewModel.selectedLayerInfo.displayName)
+                      : qsTr("Inspector · Select a Layer")
+                color: Theme.textPrimary
+                font.pixelSize: 12
+                font.bold: true
+            }
+
+            Rectangle {
+                visible: root.viewModel.selectedLayerId.length > 0
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: 20
+                width: resetTxt.implicitWidth + 12
+                radius: 4
+                color: resetArea.containsMouse ? Theme.bgCardHover : Theme.bgCard
+                border.color: Theme.borderStrong
+
+                Text {
+                    id: resetTxt
+                    anchors.centerIn: parent
+                    text: qsTr("Reset")
+                    color: Theme.textSecondary
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: resetArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.viewModel.resetLayerParams(root.viewModel.selectedLayerId)
+                }
+            }
         }
 
         Flickable {

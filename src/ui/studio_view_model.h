@@ -28,6 +28,7 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QString rhiName READ rhiName WRITE setRhiName NOTIFY rhiNameChanged)
 
     Q_PROPERTY(QString activeNav READ activeNav WRITE setActiveNav NOTIFY activeNavChanged)
+    Q_PROPERTY(bool theaterMode READ theaterMode WRITE setTheaterMode NOTIFY theaterModeChanged)
 
     Q_PROPERTY(bool cameraConnected READ cameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString cameraName READ cameraName NOTIFY statusChanged)
@@ -109,6 +110,8 @@ public:
 
     [[nodiscard]] QString activeNav() const { return activeNav_; }
     void                  setActiveNav(const QString& nav);
+    [[nodiscard]] bool    theaterMode() const { return theaterMode_; }
+    void                  setTheaterMode(bool enabled);
 
     [[nodiscard]] bool    cameraConnected() const;
     [[nodiscard]] QString cameraName() const { return cameraName_; }
@@ -191,6 +194,8 @@ public:
     Q_INVOKABLE void clearBackgroundPlate();
     Q_INVOKABLE void setPreviewEnabled(bool enabled);
     Q_INVOKABLE void addLayer(const QString& effectTypeId);
+    Q_INVOKABLE void duplicateLayer(const QString& layerId);
+    Q_INVOKABLE void resetLayerParams(const QString& layerId);
     Q_INVOKABLE void removeLayer(const QString& layerId);
     Q_INVOKABLE void toggleLayerEnabled(const QString& layerId);
     Q_INVOKABLE void moveLayer(const QString& layerId, int delta);
@@ -228,6 +233,7 @@ public:
 signals:
     void rhiNameChanged();
     void activeNavChanged();
+    void theaterModeChanged();
     void statusChanged();
     void telemetryChanged();
     void libraryFilterChanged();
@@ -284,6 +290,7 @@ private:
     QString adapterName_;
     QString rhiName_    = QStringLiteral("Direct3D 11");
     QString activeNav_  = QStringLiteral("studio");
+    bool    theaterMode_ = false;
     QString cameraName_ = QStringLiteral("No Camera");
 
     app::EngineStatus                 status_{};
