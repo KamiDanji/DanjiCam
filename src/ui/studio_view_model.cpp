@@ -260,6 +260,15 @@ QString StudioViewModel::emergencyHotkeyDisplay() const {
                : QString::fromStdString(status_.emergencyHotkeyDisplay);
 }
 
+bool StudioViewModel::preferFrameRateSupported() const {
+    return controller_.cameraControlRange(capture::CameraControl::PreferFrameRate).has_value();
+}
+
+bool StudioViewModel::preferFrameRate() const {
+    const auto val = controller_.cameraControl(capture::CameraControl::PreferFrameRate);
+    return val.has_value() && *val != 0;
+}
+
 QString StudioViewModel::presenceStateText() const {
     switch (status_.presence) {
         case compositor::PresenceState::Visible: return QStringLiteral("Visible");
@@ -890,7 +899,8 @@ void StudioViewModel::selectCameraMode(int modeIndex) {
 
 void StudioViewModel::setCameraControl(const QString& controlName, int value) {
     capture::CameraControl ctrl = capture::CameraControl::Brightness;
-    if (controlName == QStringLiteral("ExposureAuto")) ctrl = capture::CameraControl::ExposureAuto;
+    if (controlName == QStringLiteral("PreferFrameRate")) ctrl = capture::CameraControl::PreferFrameRate;
+    else if (controlName == QStringLiteral("ExposureAuto")) ctrl = capture::CameraControl::ExposureAuto;
     else if (controlName == QStringLiteral("Exposure")) ctrl = capture::CameraControl::Exposure;
     else if (controlName == QStringLiteral("WhiteBalanceAuto")) ctrl = capture::CameraControl::WhiteBalanceAuto;
     else if (controlName == QStringLiteral("WhiteBalance")) ctrl = capture::CameraControl::WhiteBalance;
@@ -902,16 +912,10 @@ void StudioViewModel::setCameraControl(const QString& controlName, int value) {
     emit statusChanged();
 }
 
-void StudioViewModel::applyPrefer60FpsExposure() {
-    // P1 finding (R-03b): disabling Auto Exposure and capping exposure to ~-6 (~1/64 s)
-    // prevents the Logitech Brio from dropping to 15-40 fps in room light.
-    if (controller_.cameraControlRange(capture::CameraControl::ExposureAuto).has_value()) {
-        (void)controller_.setCameraControl(capture::CameraControl::ExposureAuto, 0);
-    }
-    if (const auto range = controller_.cameraControlRange(capture::CameraControl::Exposure)) {
-        const std::int32_t target = std::clamp(-6, range->min, range->max);
-        (void)controller_.setCameraControl(capture::CameraControl::Exposure, target);
-    }
+void StudioViewModel::setPreferFrameRate(bool enabled) {
+    // Issue #30 / P1 (R-03b): delegate to CameraControl::PreferFrameRate (0/1) so the
+    // capture source manages gain in dim light and restores settings cleanly on close.
+    (void)controller_.setCameraControl(capture::CameraControl::PreferFrameRate, enabled ? 1 : 0);
     emit statusChanged();
 }
 

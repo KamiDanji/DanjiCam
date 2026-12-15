@@ -207,14 +207,15 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
-                    text: root.viewModel.emergencyHotkeyRegistered
-                          ? root.viewModel.emergencyHotkeyDisplay
-                          : qsTr("Hotkey Conflict!")
-                    color: root.viewModel.emergencyHotkeyRegistered
-                           ? (root.viewModel.cleanOutput ? "#2b2100" : Theme.textMuted)
-                           : Theme.danger
+                    visible: root.viewModel.emergencyHotkeySupported
+                    text: root.viewModel.emergencyHotkeyConflict
+                          ? qsTr("Hotkey Conflict!")
+                          : root.viewModel.emergencyHotkeyDisplay
+                    color: root.viewModel.emergencyHotkeyConflict
+                           ? Theme.danger
+                           : (root.viewModel.cleanOutput ? "#2b2100" : Theme.textMuted)
                     font.pixelSize: 10
-                    font.bold: !root.viewModel.emergencyHotkeyRegistered
+                    font.bold: root.viewModel.emergencyHotkeyConflict
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }

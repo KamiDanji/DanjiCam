@@ -22,6 +22,7 @@ SyntheticEngineController::SyntheticEngineController() {
     };
 
     controls_ = {
+        {capture::CameraControl::PreferFrameRate, 1},
         {capture::CameraControl::ExposureAuto, 1},
         {capture::CameraControl::Exposure, -5},
         {capture::CameraControl::WhiteBalanceAuto, 1},
@@ -148,6 +149,7 @@ Result<void> SyntheticEngineController::setCameraMode(const capture::CameraMode&
 std::optional<capture::ControlRange> SyntheticEngineController::cameraControlRange(
     capture::CameraControl control) const {
     switch (control) {
+        case capture::CameraControl::PreferFrameRate:
         case capture::CameraControl::ExposureAuto:
         case capture::CameraControl::WhiteBalanceAuto:
             return capture::ControlRange{.min = 0, .max = 1, .step = 1, .defaultValue = 1};
