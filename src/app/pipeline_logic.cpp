@@ -47,6 +47,15 @@ std::optional<capture::CameraMode> findMode(const std::vector<capture::CameraMod
     return it != modes.end() ? std::optional{*it} : std::nullopt;
 }
 
+std::optional<capture::CameraMode> chooseMode(const std::vector<capture::CameraMode>& modes,
+                                              const std::optional<capture::CameraMode>& wanted,
+                                              const output::OutputFormat& output) {
+    if (wanted) {
+        if (auto match = findMode(modes, *wanted)) return match;
+    }
+    return pickDefaultMode(modes, output);
+}
+
 bool sameDevice(std::wstring_view a, std::wstring_view b) noexcept {
     if (a.size() != b.size()) return false;
     return ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()),

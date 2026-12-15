@@ -55,6 +55,15 @@ TEST(FindMode, MatchesSizeAndRateIgnoringEncoding) {
     EXPECT_FALSE(findMode(kBrio, mode(1280, 720, 15)).has_value());
 }
 
+TEST(ChooseMode, WantedModeWhenOfferedOtherwiseTheDefault) {
+    // The Brio at USB 2 speed: no 1080p60 or 4K.
+    const std::vector usb2{mode(1920, 1080, 30), mode(1280, 720, 30), mode(640, 480, 30)};
+    const auto wanted = mode(3840, 2160, 30);
+    EXPECT_EQ(chooseMode(usb2, wanted, {}), mode(1920, 1080, 30));
+    EXPECT_EQ(chooseMode(kBrio, wanted, {}), wanted);  // back at full speed
+    EXPECT_EQ(chooseMode(kBrio, std::nullopt, {}), mode(1920, 1080, 60));
+}
+
 TEST(SameDevice, IgnoresCase) {
     EXPECT_TRUE(sameDevice(L"\\\\?\\USB#VID_046D&PID_085E", L"\\\\?\\usb#vid_046d&pid_085e"));
     EXPECT_FALSE(sameDevice(L"\\\\?\\usb#vid_046d", L"\\\\?\\usb#vid_046e"));
