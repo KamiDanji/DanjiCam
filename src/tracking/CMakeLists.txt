@@ -24,6 +24,7 @@ danji_add_subsystem(tracking
         detection.cpp
         inference_runtime.cpp
         landmarks.cpp
+        matte.cpp
         preprocess.cpp
         roi.cpp
     DEPS
@@ -43,22 +44,23 @@ target_link_options(danji_tracking INTERFACE
     "/DELAYLOAD:onnxruntime.dll"
     "/DELAYLOAD:Microsoft.Windows.AI.MachineLearning.dll")
 
-# Preprocessing compute shaders, compiled offline by fxc (as in src/gpu).
+# Shaders, compiled offline by fxc (as in src/gpu): file:entry:profile.
 set(tracking_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-set(tracking_shader_src "${PROJECT_SOURCE_DIR}/resources/shaders/tracking/preprocess.hlsl")
 set(tracking_shader_headers "")
-foreach(entry IN ITEMS CSPreprocess:cs_5_0)
+foreach(entry IN ITEMS preprocess:CSPreprocess:cs_5_0 matte:VSFullscreen:vs_5_0 matte:PSMatte:ps_5_0)
     string(REPLACE ":" ";" parts "${entry}")
-    list(GET parts 0 name)
-    list(GET parts 1 profile)
-    set(header "${tracking_shader_dir}/preprocess_${name}.h")
+    list(GET parts 0 file)
+    list(GET parts 1 name)
+    list(GET parts 2 profile)
+    set(src "${PROJECT_SOURCE_DIR}/resources/shaders/tracking/${file}.hlsl")
+    set(header "${tracking_shader_dir}/${file}_${name}.h")
     add_custom_command(
         OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${tracking_shader_dir}"
         COMMAND "${DANJI_FXC}" /nologo /WX /T ${profile} /E ${name} /Vn k${name} /Fh "${header}"
-                "$<IF:$<CONFIG:Debug>,/Od;/Zi,/O3>" "${tracking_shader_src}"
-        DEPENDS "${tracking_shader_src}"
-        COMMENT "FXC preprocess.hlsl (${name})"
+                "$<IF:$<CONFIG:Debug>,/Od;/Zi,/O3>" "${src}"
+        DEPENDS "${src}"
+        COMMENT "FXC ${file}.hlsl (${name})"
         COMMAND_EXPAND_LISTS
         VERBATIM)
     list(APPEND tracking_shader_headers "${header}")
