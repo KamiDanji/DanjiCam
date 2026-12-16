@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-16_
 
-## Current milestone: M2, tracking (`docs/M2_PLAN.md`, approved 2026-12-16). M1 complete 2026-12-16 (`docs/M1_PLAN.md`, Results)
+## Current milestone: M4, virtual camera (`docs/M4_PLAN.md`, proposed). M2 complete 2026-12-16 (`docs/M2_PLAN.md`); M1 complete 2026-12-16
 
 | M2 step | Status |
 |---|---|
@@ -13,7 +13,7 @@ _Last updated: 2026-12-16_
 | M2.4 Tracking engine | Done (PR #44). Tracking thread fed by the output thread's frame tap; detectors only on loss; 30 Hz, 5–9 ms inference, 30 ms capture-to-result on the RTX 4070 |
 | M2.5 Gestures | Done (PR #46). 6 static gestures with hold/hysteresis, wave and swipes, mapper with cooldowns, actions applied by the engine |
 | M2.6 Tracking in the Studio | Done. Engine side PR #49; UI wiring by Antigravity in PR #50 (reviewed, #47 closed) |
-| M2.7 P6 on Brio clips | Tools ready (in review): clip evaluation, MediaPipe comparison, gesture fixtures; pose crop smoothing. Waiting for the owner's clips. Exit checks (in review): no allocations or late ticks with tracking on; latency p95 38 ms after `OutputEngine::wake()` |
+| M2.7 P6 | Done without Brio clips (owner decision). Clip tools and pose-crop smoothing (PR #51); exit checks: no allocations or late ticks with tracking on, latency p95 38 ms (PR #53). ADR-0007 accepted (set A); FR-09 thresholds recorded |
 
 | Item | Status |
 |---|---|
@@ -21,9 +21,9 @@ _Last updated: 2026-12-16_
 | PRD (`docs/PRD.md`) | v0.1. All open questions resolved 2026-12-15 (proposed defaults approved; Q-12 = GitHub) |
 | Architecture (`docs/ARCHITECTURE.md`) | v0.2: compose thread split from output after PR #1 review |
 | Technology evaluation | Draft v0.1 |
-| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). **P2 passed** (about 1.5 ms p50 and 4 ms p99 of GPU time per frame with RGBA16F, 0 allocations; `docs/prototypes/P2.md`). **P5 measured** (Windows ML: TensorRT-RTX, DirectML fallback; `docs/prototypes/P5.md`); **P5b passed** (D3D11 → TensorRT-RTX/DirectML on the GPU, bit-identical outputs). P6–P8 not started |
+| Risks and prototypes | Draft v0.1. **P4 passed** (Discord; `docs/prototypes/P4.md`). **P3 passed** (shared-memory transport, 30 min 1080p60 with 0 drops; `docs/prototypes/P3.md`). **P1 passed** (Frame Server NV12, ≤ 0.42 cores; exposure limits the frame rate; `docs/prototypes/P1.md`). **P2 passed** (about 1.5 ms p50 and 4 ms p99 of GPU time per frame with RGBA16F, 0 allocations; `docs/prototypes/P2.md`). **P5 measured** (Windows ML: TensorRT-RTX, DirectML fallback; `docs/prototypes/P5.md`); **P5b passed** (D3D11 → TensorRT-RTX/DirectML on the GPU, bit-identical outputs). P6 done without Brio clips (ADR-0007 accepted). P7–P8 not started |
 | Dependency and licensing assessment | Draft v0.1 |
-| ADRs 0001–0014 | 0001–0006 and 0008–0014 Accepted. 0007 Proposed, gated on P6 |
+| ADRs 0001–0014 | 0001–0014 Accepted (0007 on 2026-12-16, set A) |
 | Interface headers (`include/danji/**`) | Draft contracts. Each header is compiled on its own in every build (`danji_header_check`). |
 | API docs (`docs/api/`) | Core, GPU and output match the M0 implementation. `EngineController` rev 2 (issue #3) is in review. The others are draft. |
 | M0.1 Repo hygiene | Done |
@@ -48,9 +48,9 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 |---|---|---|
 | M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
 | M1 | Camera capture and preview | **Done** 2026-12-16. PRs #24–#29 and #32. The Studio shows the live Brio at 1080p60 and 4K30; output 60.0 fps with 0 late ticks; replug recovery and steady-state zero allocations verified |
-| M2 | Tracking integration | **In progress.** Plan approved 2026-12-16; M2.1 and M2.2 merged (#37); M2.3a in review |
+| M2 | Tracking integration | **Done** 2026-12-16. PRs #37–#53. Face, pose, hands, expressions and segmentation at 30 Hz on the GPU, gestures driving actions, p95 latency 38 ms, output unaffected |
 | M3 | VFX integration | Not started (Antigravity) |
-| M4 | Virtual camera output | Not started (P3 and P4 passed; ADR-0005 accepted) |
+| M4 | Virtual camera output | Planning (`docs/M4_PLAN.md`). P3 and P4 passed; ADR-0005 accepted |
 | M5 | Studio UI | Not started (Antigravity) |
 | M6 | Optimize and release | Not started (needs P8) |
 

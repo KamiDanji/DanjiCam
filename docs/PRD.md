@@ -120,6 +120,11 @@ All acceptance criteria below are **Proposed** and need approval.
 ### FR-09 Full body, face, hand and expression tracking
 - Body pose (full skeleton), face landmarks, hand landmarks (both hands), facial expression coefficients, and person segmentation (needed by FR-12 and most VFX).
 - AC: tracking results carry the source frame's timestamp. Their accuracy and latency are measured against a recorded test set. Thresholds are set after prototype P6.
+- Thresholds (set 2026-12-16 after P6, ADR-0007), on the reference machine (RTX 4070), at 1080p, against MediaPipe's own landmarkers on the same frames:
+  - face landmarks ≤ 2 px median; pose ≤ 4 px median on visible joints; hands ≤ 6 px median, with the correct side;
+  - segmentation IoU ≥ 0.93 at 0.5;
+  - tracking ≥ 27 Hz; capture-to-result p95 ≤ 50 ms on TensorRT-RTX and on DirectML;
+  - with tracking on, the 60 fps output keeps 0 late ticks and makes no per-frame heap allocation.
 
 ### FR-10 Gesture recognition and configurable mappings
 - Static and dynamic gestures recognized from tracking data. The user maps a gesture to an action (trigger effect, toggle layer, disappear, reappear, switch preset, and so on).
