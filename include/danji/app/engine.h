@@ -23,6 +23,9 @@ struct EngineOptions {
     // Turns on CameraControl::PreferFrameRate whenever a camera opens, so the
     // Brio keeps its frame rate in room light (P1). Restored when the camera closes.
     bool preferFrameRate = true;
+    // Body, face, hand and expression tracking and the person matte (M2.4). Off on
+    // a software adapter, where inference would be far too slow.
+    bool tracking = true;
     std::chrono::milliseconds statusInterval{250};  // onStatusChanged cadence
     std::chrono::milliseconds busyRetry{3000};      // reopen a camera held by another app
 };

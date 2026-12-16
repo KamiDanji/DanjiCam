@@ -27,11 +27,15 @@ danji_add_subsystem(tracking
         matte.cpp
         preprocess.cpp
         roi.cpp
+        tracker.cpp
+        tracking_engine.cpp
     DEPS
         gpu
     LINK
         d3d12
-        delayimp)
+        delayimp
+        shell32
+        ole32)
 target_include_directories(danji_tracking SYSTEM PRIVATE "${winml}/include" "${winml}/include/winml")
 # The ORT C++ header would otherwise fetch the API at static init, before the
 # runtime is loaded from the app folder (loadInferenceLibraries).

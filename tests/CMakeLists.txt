@@ -70,6 +70,7 @@ danji_add_test(danji_tracking_tests unit
         unit/tracking/decoders_test.cpp
         unit/tracking/preprocess_math_test.cpp
         unit/tracking/smoothing_test.cpp
+        unit/tracking/tracker_test.cpp
     LINK danji::tracking)
 target_include_directories(danji_tracking_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
 
@@ -82,9 +83,14 @@ danji_deploy_tracking_runtime(danji_tracking_gpu_tests)
 
 # TensorRT-RTX and DirectML on the real GPU; each provider skips itself when unavailable.
 danji_add_test(danji_tracking_hardware_tests hardware
-    SOURCES hardware/tracking/inference_gpu_test.cpp
-    LINK danji::tracking)
+    SOURCES
+        hardware/tracking/inference_gpu_test.cpp
+        hardware/tracking/tracking_engine_test.cpp
+    LINK danji::tracking windowscodecs)
 target_include_directories(danji_tracking_hardware_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
+# MediaPipe's test images are not committed (licence); tools/models/README.md, Parity, fetches them here.
+target_compile_definitions(danji_tracking_hardware_tests PRIVATE
+    DANJI_PARITY_IMAGES="${PROJECT_SOURCE_DIR}/out/parity/images")
 danji_deploy_tracking_runtime(danji_tracking_hardware_tests)
 
 danji_add_test(danji_vfx_unit_tests unit
