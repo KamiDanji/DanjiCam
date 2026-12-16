@@ -55,3 +55,5 @@ limitation if it shows).
 ## Progress
 - 2026-12-16: plan approved with both recommendations (a "Capture background" button with a 3 s countdown; a 0.5 s dissolve).
 - M3.1–M3.3 in review (PR #66): compositor, compose thread, Processed fault policy, live layers and triggers. Effects compile shaders in `prepare()`, so effects are prepared on the control thread before a layer snapshot reaches the compose thread.
+- M3.1–M3.3 merged (PR #66).
+- M3.4 in review: background plate, the dissolve state machine and the matte fill; the engine keeps the state across Ctrl+Alt+0 toggles (tested). The Studio already has a plate button and a presence label; the 3 s countdown is an issue for Antigravity.
