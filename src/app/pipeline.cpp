@@ -87,8 +87,8 @@ public:
         queueCv_.notify_all();
         if (control_.joinable()) control_.join();  // closes the camera on its own thread
         if (output_) output_->stop();  // no submit() to tracking after this
+        tracking_.reset();             // before output_: a finishing run calls output_->wake()
         output_.reset();
-        tracking_.reset();
         preview_.reset();
         log::info("engine: stopped");
     }
@@ -103,7 +103,8 @@ public:
         output_ = std::move(*engine);
         output_->addSink(*preview_);
         if (options_.tracking && !device_->adapter().software) {
-            auto tracking = tracking::createTrackingEngine(*device_);
+            auto tracking = tracking::createTrackingEngine(
+                *device_, {.onRunFinished = [out = output_.get()] { out->wake(); }});
             if (!tracking) return std::unexpected(tracking.error());
             tracking_ = std::move(*tracking);
             output_->setFrameTap([t = tracking_.get()](const gpu::GpuFramePtr& clean) { t->submit(clean); });
@@ -566,9 +567,9 @@ private:
         if (const auto now = steady_clock::now(); now >= nextStatsLog_) {
             nextStatsLog_ = now + std::chrono::seconds{10};
             log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}; "
-                      "tracking {:.1f} Hz, {:.1f} ms latency, {:.1f} ms inference",
+                      "tracking {:.1f} Hz, {:.1f} ms latency (p95 {:.1f}), {:.1f} ms inference",
                       statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames,
-                      s.tracking.rateHz, s.tracking.latencyMs, s.tracking.inferenceMs);
+                      s.tracking.rateHz, s.tracking.latencyMs, s.tracking.latencyP95Ms, s.tracking.inferenceMs);
         }
         {
             std::scoped_lock lock(stateMutex_);

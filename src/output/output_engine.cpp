@@ -44,6 +44,8 @@ struct OutputEngine::Impl {
     std::uint64_t                    uploadsCreated = 0;
     std::shared_ptr<gpu::GpuFrame>   clean;
     OutputEngine::FrameTap           tap;
+    HANDLE                           wakeEvent = nullptr;  // auto-reset: run the tap again before the next tick
+    bool                             tapCameraAvailable = false;
     std::shared_ptr<gpu::GpuFrame>   unavailable;
     Timestamp                        lastCamera{};
     bool                             everHadCamera = false;
@@ -145,6 +147,7 @@ struct OutputEngine::Impl {
             frame = unavailable.get();
         }
 
+        tapCameraAvailable = cameraAvailable;
         if (tap) tap(cameraAvailable ? clean : nullptr);
 
         OutputFrameInfo info;
@@ -190,12 +193,21 @@ struct OutputEngine::Impl {
             }
             tick(now);
             next += period;
-            const auto wait = next - Clock::now();
-            if (wait > Clock::duration::zero() && timer != nullptr) {
+            for (;;) {
+                const auto wait = next - Clock::now();
+                if (wait <= Clock::duration::zero() || timer == nullptr) break;
                 LARGE_INTEGER due;
                 due.QuadPart = -std::chrono::duration_cast<HundredNs>(wait).count();
                 ::SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0);
-                ::WaitForSingleObject(timer, 100);
+                const HANDLE handles[] = {timer, wakeEvent};
+                const DWORD  woke = ::WaitForMultipleObjects(wakeEvent != nullptr ? 2 : 1, handles, FALSE, 100);
+                if (woke != WAIT_OBJECT_0 + 1) break;
+                // wake(): the tap runs between ticks (tracking publishes a finished
+                // result now instead of at the next tick); no frame is emitted.
+                if (tap && running.load(std::memory_order_acquire)) {
+                    tap(tapCameraAvailable ? clean : nullptr);
+                    device->immediateContext().Flush();
+                }
             }
         }
         if (timer != nullptr) ::CloseHandle(timer);
@@ -205,7 +217,10 @@ struct OutputEngine::Impl {
 
 OutputEngine::OutputEngine() : impl_(std::make_unique<Impl>()) {}
 
-OutputEngine::~OutputEngine() { stop(); }
+OutputEngine::~OutputEngine() {
+    stop();
+    if (impl_->wakeEvent != nullptr) ::CloseHandle(impl_->wakeEvent);
+}
 
 Result<std::unique_ptr<OutputEngine>> OutputEngine::create(gpu::GpuDevice& device, OutputRouter& router,
                                                            const OutputEngineOptions& options) {
@@ -222,6 +237,7 @@ Result<std::unique_ptr<OutputEngine>> OutputEngine::create(gpu::GpuDevice& devic
     if (!converter) return std::unexpected(converter.error());
     s.converter = std::move(*converter);
     s.pool = std::make_unique<gpu::TexturePool>(device.device(), kPoolDepth);
+    s.wakeEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);  // null: wake() does nothing
     return engine;
 }
 
@@ -231,6 +247,10 @@ void OutputEngine::addSink(IVideoSink& sink) {
 
 void OutputEngine::setFrameTap(FrameTap tap) {
     if (!impl_->running) impl_->tap = std::move(tap);
+}
+
+void OutputEngine::wake() noexcept {
+    if (impl_->wakeEvent != nullptr) ::SetEvent(impl_->wakeEvent);
 }
 
 Result<void> OutputEngine::start() {
