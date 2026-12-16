@@ -9,6 +9,7 @@
 #include <danji/gesture/gesture.h>
 #include <danji/gpu/gpu_frame.h>
 #include <danji/output/output.h>
+#include <danji/tracking/tracking_engine.h>
 #include <danji/vfx/effect.h>
 
 #include <array>
@@ -56,6 +57,9 @@ struct EngineStatus {
     HotkeyBinding emergencyHotkey{};             // the configured binding
     bool          emergencyHotkeyRegistered = false;
     std::string   emergencyHotkeyDisplay;         // e.g. "Ctrl+Alt+0"
+
+    // Tracking (FR-09, M2.4): state, provider, rate and latency.
+    tracking::TrackingStatus tracking{};
 
     // Disappearance (FR-12)
     compositor::PresenceState presence = compositor::PresenceState::Visible;

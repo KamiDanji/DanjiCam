@@ -43,6 +43,7 @@ struct OutputEngine::Impl {
     Size2D                           uploadSize{};
     std::uint64_t                    uploadsCreated = 0;
     std::shared_ptr<gpu::GpuFrame>   clean;
+    OutputEngine::FrameTap           tap;
     std::shared_ptr<gpu::GpuFrame>   unavailable;
     Timestamp                        lastCamera{};
     bool                             everHadCamera = false;
@@ -144,6 +145,8 @@ struct OutputEngine::Impl {
             frame = unavailable.get();
         }
 
+        if (tap) tap(cameraAvailable ? clean : nullptr);
+
         OutputFrameInfo info;
         info.sequence = ++sequence;
         info.outputTime = now;
@@ -224,6 +227,10 @@ Result<std::unique_ptr<OutputEngine>> OutputEngine::create(gpu::GpuDevice& devic
 
 void OutputEngine::addSink(IVideoSink& sink) {
     if (!impl_->running) impl_->sinks.push_back(&sink);
+}
+
+void OutputEngine::setFrameTap(FrameTap tap) {
+    if (!impl_->running) impl_->tap = std::move(tap);
 }
 
 Result<void> OutputEngine::start() {

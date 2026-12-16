@@ -10,6 +10,7 @@
 #include <danji/core/log.h>
 #include <danji/output/output_engine.h>
 #include <danji/output/preview_sink.h>
+#include <danji/tracking/tracking_engine.h>
 #include <danji/vfx/registry.h>
 
 #include "callback_list.h"
@@ -83,8 +84,9 @@ public:
         }
         queueCv_.notify_all();
         if (control_.joinable()) control_.join();  // closes the camera on its own thread
-        if (output_) output_->stop();
+        if (output_) output_->stop();  // no submit() to tracking after this
         output_.reset();
+        tracking_.reset();
         preview_.reset();
         log::info("engine: stopped");
     }
@@ -98,6 +100,14 @@ public:
         if (!engine) return std::unexpected(engine.error());
         output_ = std::move(*engine);
         output_->addSink(*preview_);
+        if (options_.tracking && !device_->adapter().software) {
+            auto tracking = tracking::createTrackingEngine(*device_);
+            if (!tracking) return std::unexpected(tracking.error());
+            tracking_ = std::move(*tracking);
+            output_->setFrameTap([t = tracking_.get()](const gpu::GpuFramePtr& clean) { t->submit(clean); });
+        } else {
+            log::info("engine: tracking off{}", options_.tracking ? " on a software adapter" : "");
+        }
         if (auto started = output_->start(); !started) return std::unexpected(started.error());
 
         control_   = std::thread([this] { controlLoop(); });
@@ -481,10 +491,13 @@ private:
         s.effectiveSource = stats.effectiveSource;
         s.outputFault     = OutputFault::None;
         s.outputFps       = stats.outputFps;
+        s.tracking        = tracking_ ? tracking_->status() : tracking::TrackingStatus{};
         if (const auto now = steady_clock::now(); now >= nextStatsLog_) {
             nextStatsLog_ = now + std::chrono::seconds{10};
-            log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}",
-                      statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames);
+            log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}; "
+                      "tracking {:.1f} Hz, {:.1f} ms latency, {:.1f} ms inference",
+                      statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames,
+                      s.tracking.rateHz, s.tracking.latencyMs, s.tracking.inferenceMs);
         }
         {
             std::scoped_lock lock(stateMutex_);
@@ -498,6 +511,7 @@ private:
     output::OutputRouter                  router_;
     std::unique_ptr<output::PreviewSink>  preview_;
     std::unique_ptr<output::OutputEngine> output_;
+    std::unique_ptr<tracking::ITrackingEngine> tracking_;  // fed by output_'s frame tap
 
     // Control thread and its queue.
     mutable std::mutex              queueMutex_;

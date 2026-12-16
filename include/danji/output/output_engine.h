@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -38,7 +39,8 @@ struct OutputStats {
 //   1. uploads the newest submitted camera frame, if any, and converts it to the
 //      working format at the output size (the Clean frame);
 //   2. reads OutputRouter::source() once and picks the frame to emit;
-//   3. pushes it to every sink, then flushes.
+//   3. calls the frame tap, if any (tracking, M2.4);
+//   4. pushes the frame to every sink, then flushes.
 // Until the compositor exists (M3) Processed has no effects layer, so it emits
 // the Clean frame with effective = Processed.
 class OutputEngine {
@@ -51,6 +53,12 @@ public:
 
     // Before start() only. Sinks must outlive stop(); they are opened by start().
     void addSink(IVideoSink& sink);
+
+    // Called on the output thread every tick with the newest Clean frame (null
+    // while the camera is unavailable). It may use the immediate context and must
+    // not block. The tracking engine's submit() (M2.4). Before start() only.
+    using FrameTap = std::function<void(const gpu::GpuFramePtr& clean)>;
+    void setFrameTap(FrameTap tap);
     Result<void> start();
     void stop() noexcept;  // no sink is called after it returns; safe to call twice
 
