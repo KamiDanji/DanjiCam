@@ -62,16 +62,23 @@ float4 PSMain(VSOut input) : SV_Target {
     float rim = 0.0;
 
     if (hasSegmentation != 0u) {
+        // M2.3b contract (docs/api/tracking.md): R8 matte, 256x256 stretched over the whole frame
+        // (matte UV = frame UV, 1 = person, 0 = background). Resolution-independent 8-tap rim.
+        float aspect = targetSize.y > 0.0 ? (targetSize.x / targetSize.y) : (16.0 / 9.0);
         float center = gSegmentation.Sample(gLinearClamp, uv);
-        float2 px = (1.0 / max(targetSize, float2(1.0, 1.0))) * (edgeWidth * 42.0);
+        float2 off = float2(edgeWidth * 0.045 / aspect, edgeWidth * 0.045);
+        float2 diag = off * 0.70710678;
+
         float maxNeighbor = center;
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( px.x,  0.0)));
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2(-px.x,  0.0)));
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( 0.0,  px.y)));
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( 0.0, -px.y)));
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( px.x,  px.y) * 0.7));
-        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2(-px.x, -px.y) * 0.7));
-        rim = saturate((maxNeighbor - center) * 1.65);
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( off.x,  0.0)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2(-off.x,  0.0)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( 0.0,  off.y)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( 0.0, -off.y)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( diag.x,  diag.y)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2(-diag.x,  diag.y)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2( diag.x, -diag.y)));
+        maxNeighbor = max(maxNeighbor, gSegmentation.Sample(gLinearClamp, uv + float2(-diag.x, -diag.y)));
+        rim = saturate((maxNeighbor - center) * 1.85);
     } else {
         // Stylized studio silhouette fallback when tracking matte is absent.
         float2 c = (uv - float2(0.5, 0.58)) * float2(1.6, 1.0);

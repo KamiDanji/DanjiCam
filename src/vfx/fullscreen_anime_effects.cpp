@@ -552,6 +552,10 @@ void AnimeBlushEffect::render(const EffectRenderContext& ctx) {
     const auto col    = detail::getColorParam(ctx.params, "blush_color", {1.f, 0.36f, 0.56f, 1.f});
     const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.40f});
 
+    const float smile = 0.5f * (detail::getExpressionValue(ctx.tracking, tracking::Expression::MouthSmileLeft) +
+                                detail::getExpressionValue(ctx.tracking, tracking::Expression::MouthSmileRight));
+    const float exprBoost = 1.f + smile * 0.35f;
+
     BlushParamsCb cb{};
     cb.blushColor[0] = detail::srgbToLinear(col[0]);
     cb.blushColor[1] = detail::srgbToLinear(col[1]);
@@ -561,7 +565,7 @@ void AnimeBlushEffect::render(const EffectRenderContext& ctx) {
     cb.anchorPos[1]  = anchor.pos[1];
     cb.targetSize[0] = static_cast<float>(sz.width);
     cb.targetSize[1] = static_cast<float>(sz.height);
-    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 0.85f);
+    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 0.85f) * exprBoost;
     cb.cheekSpread   = detail::getFloatParam(ctx.params, "cheek_spread", 0.14f) * anchor.scale;
     cb.showLines     = detail::getBoolParam(ctx.params, "show_lines", true) ? 1U : 0U;
     cb.headRollRad   = anchor.rollRad;
@@ -891,6 +895,9 @@ void AnimeAngerVeinEffect::render(const EffectRenderContext& ctx) {
         }
     }
 
+    const float browDown = 0.5f * (detail::getExpressionValue(ctx.tracking, tracking::Expression::BrowDownLeft) +
+                                   detail::getExpressionValue(ctx.tracking, tracking::Expression::BrowDownRight));
+
     AngerVeinParamsCb cb{};
     cb.veinColor[0]  = detail::srgbToLinear(col[0]);
     cb.veinColor[1]  = detail::srgbToLinear(col[1]);
@@ -905,7 +912,7 @@ void AnimeAngerVeinEffect::render(const EffectRenderContext& ctx) {
     cb.pulseSpeed    = detail::getFloatParam(ctx.params, "pulse_speed", 2.8f);
     cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 1.0f);
     cb.headRollRad   = anchor.rollRad;
-    cb.burstBoost    = burstBoost;
+    cb.burstBoost    = std::max(burstBoost, browDown * 0.65f);
     pass_.draw(ctx, &cb, sizeof(cb), nullptr);
 }
 
