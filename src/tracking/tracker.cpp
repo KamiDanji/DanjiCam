@@ -85,12 +85,29 @@ void Tracker::poseDetected(std::span<const Detection> detections) noexcept {
     if (!detections.empty()) pose_ = poseRoiFromDetection(detections.front());
 }
 
-void Tracker::poseObserved(const std::array<Point2, 2>& alignment, float presence) noexcept {
+void Tracker::poseObserved(const std::array<Point2, 2>& alignment, float presence, float dt) noexcept {
     if (presence < options_.posePresence) {
         pose_.reset();
-    } else {
-        pose_ = poseRoiFromLandmarks(alignment);
+        for (auto& f : poseAux_) f.reset();
+        return;
     }
+    // MediaPipe's pose_landmark_filtering: auxiliary landmarks, scaled by the crop.
+    constexpr OneEuroParams kAux{.minCutoff = 0.01f, .beta = 10.f, .derivativeCutoff = 1.f};
+    std::array<Point2, 2> smoothed = alignment;
+    if (dt > 0.f && pose_) {
+        const float scale = 1.f / std::max(pose_->width, 1.f);
+        for (std::size_t i = 0; i < 2; ++i) {
+            smoothed[i].x = poseAux_[2 * i].apply(alignment[i].x, dt, scale, kAux);
+            smoothed[i].y = poseAux_[2 * i + 1].apply(alignment[i].y, dt, scale, kAux);
+        }
+    } else {
+        for (std::size_t i = 0; i < 2; ++i) {
+            poseAux_[2 * i].reset(), poseAux_[2 * i + 1].reset();
+            (void)poseAux_[2 * i].apply(alignment[i].x, 1.f, 1.f, kAux);  // starts the filters here
+            (void)poseAux_[2 * i + 1].apply(alignment[i].y, 1.f, 1.f, kAux);
+        }
+    }
+    pose_ = poseRoiFromLandmarks(smoothed);
 }
 
 void Tracker::palmsDetected(std::span<const Detection> detections) noexcept {
@@ -117,7 +134,10 @@ void Tracker::handObserved(std::size_t slot, const Hand& hand, float presence, S
 void Tracker::lost(Stage stage) noexcept {
     switch (stage) {
         case Stage::FaceLandmarks: face_.reset(); break;
-        case Stage::PoseLandmarks: pose_.reset(); break;
+        case Stage::PoseLandmarks:
+            pose_.reset();
+            for (auto& f : poseAux_) f.reset();
+            break;
         case Stage::HandLandmarks0: hands_[0].reset(); break;
         case Stage::HandLandmarks1: hands_[1].reset(); break;
         default: break;  // detectors and the segmenter hold no track
@@ -127,6 +147,7 @@ void Tracker::lost(Stage stage) noexcept {
 void Tracker::reset() noexcept {
     face_.reset();
     pose_.reset();
+    for (auto& f : poseAux_) f.reset();
     hands_ = {};
 }
 

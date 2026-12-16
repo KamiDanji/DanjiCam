@@ -10,6 +10,7 @@
 
 #include "detection.h"
 #include "roi.h"
+#include "smoothing.h"
 
 #include <danji/tracking/tracking_engine.h>
 #include <danji/tracking/tracking_types.h>
@@ -62,7 +63,10 @@ public:
     void faceDetected(std::span<const Detection> detections) noexcept;
     void faceObserved(const Face& face, float presence, Size2D source) noexcept;
     void poseDetected(std::span<const Detection> detections) noexcept;
-    void poseObserved(const std::array<Point2, 2>& alignment, float presence) noexcept;
+    // `dt`: seconds since the previous pose observation (0 if unknown). The
+    // alignment points are smoothed before they place the next crop, as MediaPipe
+    // does (One-Euro, min cutoff 0.01, beta 10), so the crop does not jitter.
+    void poseObserved(const std::array<Point2, 2>& alignment, float presence, float dt = 0.f) noexcept;
     void palmsDetected(std::span<const Detection> detections) noexcept;
     void handObserved(std::size_t slot, const Hand& hand, float presence, Size2D source) noexcept;
     // A stage failed to run: its part is lost.
@@ -80,6 +84,7 @@ private:
     TrackerOptions                              options_;
     std::optional<Roi>                          face_, pose_;
     std::array<std::optional<Roi>, kMaxHands>   hands_;
+    std::array<OneEuroFilter, 4>                poseAux_;  // alignment points x, y
     std::uint64_t                               runs_ = 0;
 };
 

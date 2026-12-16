@@ -98,6 +98,26 @@ TEST(Tracker, PoseFollowsTheSameCycle) {
     EXPECT_TRUE(has(plan, Stage::PoseDetector));
 }
 
+TEST(Tracker, ThePoseCropIsSmoothedButFollowsRealMotion) {
+    Tracker           t;
+    std::vector<Crop> plan;
+    t.plan({}, plan);
+    const Detection body = detection(960, 540, 400);
+    t.poseDetected(std::span(&body, 1));
+    t.plan({}, plan);
+    // Alignment points jittering by +-4 px around a still body: the crop moves far less.
+    float minX = 1e9f, maxX = -1e9f;
+    for (int i = 0; i < 60; ++i) {
+        const float j = (i % 2 ? 4.f : -4.f);
+        t.poseObserved({Point2{960 + j, 700}, Point2{960 + j, 300}}, 0.9f, 1.f / 30);
+        if (i > 10) minX = std::min(minX, t.poseRoi()->centerX), maxX = std::max(maxX, t.poseRoi()->centerX);
+    }
+    EXPECT_LT(maxX - minX, 2.f);
+    // A real move of 200 px is followed within a few frames.
+    for (int i = 0; i < 10; ++i) t.poseObserved({Point2{1160, 700}, Point2{1160, 300}}, 0.9f, 1.f / 30);
+    EXPECT_NEAR(t.poseRoi()->centerX, 1160.f, 10.f);
+}
+
 TEST(Tracker, TracksTwoHandsAndLooksForTheSecondLessOften) {
     Tracker           t({.palmInterval = 3});
     std::vector<Crop> plan;
