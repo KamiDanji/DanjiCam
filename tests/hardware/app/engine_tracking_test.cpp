@@ -30,6 +30,7 @@ TEST(EngineTracking, ResultsReachTheStudioApi) {
     EngineOptions options;
     options.syntheticCamera = true;
     options.realCameras = false;
+    options.virtualCamera = false;
     options.statusInterval = 50ms;
     auto engine = createEngine(std::move(*device), options);
     ASSERT_TRUE(engine.has_value()) << engine.error().message;
