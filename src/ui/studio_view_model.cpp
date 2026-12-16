@@ -205,6 +205,9 @@ void StudioViewModel::applyStatus(const app::EngineStatus& status) {
         status_.outputFault != status.outputFault ||
         status_.lastFault != status.lastFault ||
         status_.virtualCameraConnected != status.virtualCameraConnected ||
+        status_.virtualCamera != status.virtualCamera ||
+        status_.virtualCameraFormat != status.virtualCameraFormat ||
+        status_.lastVirtualCameraError != status.lastVirtualCameraError ||
         status_.emergencyHotkey != status.emergencyHotkey ||
         status_.emergencyHotkeyRegistered != status.emergencyHotkeyRegistered ||
         status_.emergencyHotkeyDisplay != status.emergencyHotkeyDisplay ||
@@ -297,8 +300,57 @@ QString StudioViewModel::cameraStatusLevel() const {
 }
 
 QString StudioViewModel::virtualCameraStatusText() const {
-    return status_.virtualCameraConnected ? QStringLiteral("Live · 1080p60 NV12")
-                                          : QStringLiteral("Standby");
+    switch (status_.virtualCamera) {
+        case app::VirtualCameraState::Streaming:
+            if (!status_.virtualCameraFormat.empty()) {
+                return QStringLiteral("Live (%1)")
+                    .arg(QString::fromStdString(status_.virtualCameraFormat));
+            }
+            return QStringLiteral("Live in Another App");
+        case app::VirtualCameraState::Idle:
+            return QStringLiteral("Ready");
+        case app::VirtualCameraState::NotInstalled:
+            return QStringLiteral("Not Installed");
+        case app::VirtualCameraState::Busy:
+            return QStringLiteral("Used by Another Danji Cam");
+        case app::VirtualCameraState::Error:
+            return QStringLiteral("Error");
+        case app::VirtualCameraState::Off:
+        default:
+            return status_.virtualCameraConnected ? QStringLiteral("Live") : QStringLiteral("Off");
+    }
+}
+
+QString StudioViewModel::virtualCameraStateLevel() const {
+    switch (status_.virtualCamera) {
+        case app::VirtualCameraState::Streaming: return QStringLiteral("ok");
+        case app::VirtualCameraState::NotInstalled:
+        case app::VirtualCameraState::Busy: return QStringLiteral("warn");
+        case app::VirtualCameraState::Error: return QStringLiteral("error");
+        case app::VirtualCameraState::Idle:
+        case app::VirtualCameraState::Off:
+        default: return status_.virtualCameraConnected ? QStringLiteral("ok") : QStringLiteral("idle");
+    }
+}
+
+QString StudioViewModel::virtualCameraHint() const {
+    switch (status_.virtualCamera) {
+        case app::VirtualCameraState::NotInstalled:
+            return QStringLiteral(
+                "Run tools/vcam/register.ps1 as Administrator (or the installer) to register Danji Cam.");
+        case app::VirtualCameraState::Busy:
+            return QStringLiteral("Another Danji Cam instance is already feeding the virtual camera.");
+        case app::VirtualCameraState::Error:
+            return status_.lastVirtualCameraError.empty()
+                       ? QStringLiteral("Virtual camera encountered an error.")
+                       : QString::fromStdString(status_.lastVirtualCameraError);
+        case app::VirtualCameraState::Idle:
+            return QStringLiteral("Select \"Danji Cam\" in Discord, OBS, or Zoom to start streaming.");
+        case app::VirtualCameraState::Streaming:
+        case app::VirtualCameraState::Off:
+        default:
+            return {};
+    }
 }
 
 QString StudioViewModel::requestedSourceText() const {

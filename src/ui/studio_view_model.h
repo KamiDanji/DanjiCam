@@ -43,6 +43,9 @@ class StudioViewModel final : public QObject {
 
     Q_PROPERTY(bool virtualCameraConnected READ virtualCameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString virtualCameraStatusText READ virtualCameraStatusText NOTIFY statusChanged)
+    Q_PROPERTY(QString virtualCameraStateLevel READ virtualCameraStateLevel NOTIFY statusChanged)
+    Q_PROPERTY(QString virtualCameraFormat READ virtualCameraFormat NOTIFY statusChanged)
+    Q_PROPERTY(QString virtualCameraHint READ virtualCameraHint NOTIFY statusChanged)
 
     // Output source & fault state (EM-01..04, ARCHITECTURE §7.2 & §7.4).
     Q_PROPERTY(bool cleanOutput READ cleanOutput NOTIFY statusChanged)
@@ -138,6 +141,9 @@ public:
 
     [[nodiscard]] bool    virtualCameraConnected() const { return status_.virtualCameraConnected; }
     [[nodiscard]] QString virtualCameraStatusText() const;
+    [[nodiscard]] QString virtualCameraStateLevel() const;
+    [[nodiscard]] QString virtualCameraFormat() const { return QString::fromStdString(status_.virtualCameraFormat); }
+    [[nodiscard]] QString virtualCameraHint() const;
 
     [[nodiscard]] bool    cleanOutput() const { return status_.effectiveSource == output::OutputSource::Clean; }
     [[nodiscard]] QString requestedSourceText() const;
