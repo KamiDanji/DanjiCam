@@ -148,7 +148,7 @@ TEST(AnimeEffectsGpuTest, EveryBuiltinEffectPreparesRendersPixelsAndRecoversOnWa
     EffectRegistry registry;
     registerBuiltinEffects(registry);
     const auto allDescriptors = registry.descriptors();
-    ASSERT_EQ(allDescriptors.size(), 13U);
+    ASSERT_EQ(allDescriptors.size(), 16U);
 
     const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
     const auto baseTime = Clock::now();
@@ -611,7 +611,7 @@ TEST(AnimeEffectsGpuTest, AllBuiltinEffectsAllocateZeroHeapMemoryInRender) {
     EffectRegistry registry;
     registerBuiltinEffects(registry);
     const auto allDescriptors = registry.descriptors();
-    ASSERT_EQ(allDescriptors.size(), 13U);
+    ASSERT_EQ(allDescriptors.size(), 16U);
 
     const auto baseTime = Clock::now();
     for (const auto& desc : allDescriptors) {

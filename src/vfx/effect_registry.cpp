@@ -78,6 +78,12 @@ void registerBuiltinEffects(EffectRegistry& registry) {
                                   [] { return std::make_unique<AnimeSweatdropEffect>(); });
     (void)registry.registerEffect(AnimeAngerVeinEffect::descriptor(),
                                   [] { return std::make_unique<AnimeAngerVeinEffect>(); });
+    (void)registry.registerEffect(AnimeHaloEffect::descriptor(),
+                                  [] { return std::make_unique<AnimeHaloEffect>(); });
+    (void)registry.registerEffect(CatEarsEffect::descriptor(),
+                                  [] { return std::make_unique<CatEarsEffect>(); });
+    (void)registry.registerEffect(CyberVisorEffect::descriptor(),
+                                  [] { return std::make_unique<CyberVisorEffect>(); });
 }
 
 }  // namespace danji::vfx
