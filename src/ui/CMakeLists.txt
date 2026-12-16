@@ -35,6 +35,7 @@ qt_add_qml_module(danji_ui
         qml/TopStatusBar.qml
         qml/SidebarNav.qml
         qml/PreviewCanvas.qml
+        qml/TrackingDebugOverlay.qml
         qml/EffectLibraryPanel.qml
         qml/ActiveLayersPanel.qml
         qml/PresetsView.qml

@@ -1,14 +1,20 @@
 // Danji Cam — Fullscreen-pass anime GPU effects implementation (Direct3D 11 + HLSL SM 5.0).
 #include "fullscreen_anime_effects.h"
 
+#include "anime_anger_vein_ps.h"
+#include "anime_anger_vein_vs.h"
 #include "anime_blush_ps.h"
 #include "anime_blush_vs.h"
 #include "anime_rain_ps.h"
 #include "anime_rain_vs.h"
+#include "anime_sweatdrop_ps.h"
+#include "anime_sweatdrop_vs.h"
 #include "chromatic_glitch_ps.h"
 #include "chromatic_glitch_vs.h"
 #include "custom_sprite_ps.h"
 #include "custom_sprite_vs.h"
+#include "magic_circle_ps.h"
+#include "magic_circle_vs.h"
 #include "neon_aura_ps.h"
 #include "neon_aura_vs.h"
 #include "soft_bloom_ps.h"
@@ -101,6 +107,46 @@ struct alignas(16) GlitchParamsCb {
     float         burstBoost;
 };
 static_assert(sizeof(GlitchParamsCb) % 16 == 0);
+
+struct alignas(16) MagicCircleParamsCb {
+    float runeColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float radius;
+    float spinSpeed;
+    float glowIntensity;
+    float burstBoost;
+    float pad0[3];
+};
+static_assert(sizeof(MagicCircleParamsCb) % 16 == 0);
+
+struct alignas(16) SweatdropParamsCb {
+    float dropColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float size;
+    float bobSpeed;
+    float intensity;
+    float headRollRad;
+    float pad0[3];
+};
+static_assert(sizeof(SweatdropParamsCb) % 16 == 0);
+
+struct alignas(16) AngerVeinParamsCb {
+    float veinColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float size;
+    float pulseSpeed;
+    float intensity;
+    float headRollRad;
+    float burstBoost;
+    float pad0[2];
+};
+static_assert(sizeof(AngerVeinParamsCb) % 16 == 0);
 
 float stepElapsed(float& elapsed, Duration deltaTime) noexcept {
     const float rawDt = std::chrono::duration<float>(deltaTime).count();
@@ -649,5 +695,220 @@ void ChromaticGlitchEffect::render(const EffectRenderContext& ctx) {
 }
 
 void ChromaticGlitchEffect::release() noexcept { pass_.release(); }
+
+// ---- MagicCircleEffect -----------------------------------------------------
+
+EffectDescriptor MagicCircleEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Magic Circle",
+        .category        = "Aura",
+        .description     = "Rotating glowing arcane rune circle anchored to your palm or face.",
+        .defaultBlend    = BlendMode::Add,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::RightHand, .index = 9},
+        .supportsTrigger = true,
+        .parameters      = MagicCircleEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> MagicCircleEffect::parameters() const {
+    return {
+        ParamSpec{.id = "radius", .displayName = "Circle Radius", .group = "Transform",
+                  .defaultValue = 0.22f, .min = 0.08f, .max = 0.45f, .step = 0.01f},
+        ParamSpec{.id = "spin_speed", .displayName = "Spin Speed", .group = "Motion",
+                  .defaultValue = 0.80f, .min = -3.f, .max = 3.f, .step = 0.1f},
+        ParamSpec{.id = "glow_intensity", .displayName = "Rune Glow", .group = "Appearance",
+                  .defaultValue = 1.30f, .min = 0.3f, .max = 2.5f, .step = 0.05f},
+        ParamSpec{.id = "rune_color", .displayName = "Rune Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.22f, 0.82f, 1.0f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> MagicCircleEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kMagicCircleVs, kMagicCirclePs,
+                         sizeof(MagicCircleParamsCb));
+}
+
+Result<void> MagicCircleEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void MagicCircleEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void MagicCircleEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "rune_color", {0.22f, 0.82f, 1.0f, 1.0f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.50f});
+
+    float burstBoost = 0.f;
+    if (ctx.timeSinceTrigger.has_value()) {
+        const float sec = std::chrono::duration<float>(*ctx.timeSinceTrigger).count();
+        if (sec >= 0.f && sec < 0.6f) {
+            burstBoost = (1.f - sec / 0.6f);
+        }
+    }
+
+    MagicCircleParamsCb cb{};
+    cb.runeColor[0]  = detail::srgbToLinear(col[0]);
+    cb.runeColor[1]  = detail::srgbToLinear(col[1]);
+    cb.runeColor[2]  = detail::srgbToLinear(col[2]);
+    cb.runeColor[3]  = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.radius        = detail::getFloatParam(ctx.params, "radius", 0.22f) * anchor.scale;
+    cb.spinSpeed     = detail::getFloatParam(ctx.params, "spin_speed", 0.80f);
+    cb.glowIntensity = detail::getFloatParam(ctx.params, "glow_intensity", 1.30f);
+    cb.burstBoost    = burstBoost;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void MagicCircleEffect::release() noexcept { pass_.release(); }
+
+// ---- AnimeSweatdropEffect --------------------------------------------------
+
+EffectDescriptor AnimeSweatdropEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Sweatdrop",
+        .category        = "Anime",
+        .description     = "Classic glossy comic sweatdrop anchored to the tracked temple.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = AnimeSweatdropEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> AnimeSweatdropEffect::parameters() const {
+    return {
+        ParamSpec{.id = "size", .displayName = "Drop Size", .group = "Transform",
+                  .defaultValue = 0.11f, .min = 0.04f, .max = 0.22f, .step = 0.01f},
+        ParamSpec{.id = "bob_speed", .displayName = "Bob Speed", .group = "Motion",
+                  .defaultValue = 1.2f, .min = 0.f, .max = 3.f, .step = 0.1f},
+        ParamSpec{.id = "intensity", .displayName = "Opacity", .group = "Appearance",
+                  .defaultValue = 1.0f, .min = 0.f, .max = 1.5f, .step = 0.05f},
+        ParamSpec{.id = "drop_color", .displayName = "Drop Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.22f, 0.74f, 0.97f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> AnimeSweatdropEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kAnimeSweatdropVs, kAnimeSweatdropPs,
+                         sizeof(SweatdropParamsCb));
+}
+
+Result<void> AnimeSweatdropEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void AnimeSweatdropEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void AnimeSweatdropEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "drop_color", {0.22f, 0.74f, 0.97f, 1.0f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.42f});
+
+    SweatdropParamsCb cb{};
+    cb.dropColor[0]  = detail::srgbToLinear(col[0]);
+    cb.dropColor[1]  = detail::srgbToLinear(col[1]);
+    cb.dropColor[2]  = detail::srgbToLinear(col[2]);
+    cb.dropColor[3]  = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.size          = detail::getFloatParam(ctx.params, "size", 0.11f) * anchor.scale;
+    cb.bobSpeed      = detail::getFloatParam(ctx.params, "bob_speed", 1.2f);
+    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 1.0f);
+    cb.headRollRad   = anchor.rollRad;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void AnimeSweatdropEffect::release() noexcept { pass_.release(); }
+
+// ---- AnimeAngerVeinEffect --------------------------------------------------
+
+EffectDescriptor AnimeAngerVeinEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Anger Vein",
+        .category        = "Anime",
+        .description     = "Pulsing manga forehead pop-mark anchored to the tracked face.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = true,
+        .parameters      = AnimeAngerVeinEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> AnimeAngerVeinEffect::parameters() const {
+    return {
+        ParamSpec{.id = "size", .displayName = "Mark Size", .group = "Transform",
+                  .defaultValue = 0.09f, .min = 0.04f, .max = 0.20f, .step = 0.01f},
+        ParamSpec{.id = "pulse_speed", .displayName = "Throb Speed", .group = "Motion",
+                  .defaultValue = 2.8f, .min = 0.f, .max = 6.f, .step = 0.2f},
+        ParamSpec{.id = "intensity", .displayName = "Opacity", .group = "Appearance",
+                  .defaultValue = 1.0f, .min = 0.f, .max = 1.5f, .step = 0.05f},
+        ParamSpec{.id = "vein_color", .displayName = "Mark Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.94f, 0.27f, 0.27f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> AnimeAngerVeinEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kAnimeAngerVeinVs, kAnimeAngerVeinPs,
+                         sizeof(AngerVeinParamsCb));
+}
+
+Result<void> AnimeAngerVeinEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void AnimeAngerVeinEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void AnimeAngerVeinEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "vein_color", {0.94f, 0.27f, 0.27f, 1.0f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.42f});
+
+    float burstBoost = 0.f;
+    if (ctx.timeSinceTrigger.has_value()) {
+        const float sec = std::chrono::duration<float>(*ctx.timeSinceTrigger).count();
+        if (sec >= 0.f && sec < 0.45f) {
+            burstBoost = (1.f - sec / 0.45f);
+        }
+    }
+
+    AngerVeinParamsCb cb{};
+    cb.veinColor[0]  = detail::srgbToLinear(col[0]);
+    cb.veinColor[1]  = detail::srgbToLinear(col[1]);
+    cb.veinColor[2]  = detail::srgbToLinear(col[2]);
+    cb.veinColor[3]  = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.size          = detail::getFloatParam(ctx.params, "size", 0.09f) * anchor.scale;
+    cb.pulseSpeed    = detail::getFloatParam(ctx.params, "pulse_speed", 2.8f);
+    cb.intensity     = detail::getFloatParam(ctx.params, "intensity", 1.0f);
+    cb.headRollRad   = anchor.rollRad;
+    cb.burstBoost    = burstBoost;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void AnimeAngerVeinEffect::release() noexcept { pass_.release(); }
 
 }  // namespace danji::vfx

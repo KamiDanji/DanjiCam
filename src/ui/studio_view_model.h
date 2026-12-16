@@ -4,6 +4,7 @@
 
 #include <danji/app/engine_controller.h>
 #include <danji/core/subscription.h>
+#include <danji/tracking/tracking_types.h>
 
 #include <QObject>
 #include <QString>
@@ -27,6 +28,7 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QString rhiName READ rhiName WRITE setRhiName NOTIFY rhiNameChanged)
 
     Q_PROPERTY(QString activeNav READ activeNav WRITE setActiveNav NOTIFY activeNavChanged)
+    Q_PROPERTY(bool theaterMode READ theaterMode WRITE setTheaterMode NOTIFY theaterModeChanged)
 
     Q_PROPERTY(bool cameraConnected READ cameraConnected NOTIFY statusChanged)
     Q_PROPERTY(QString cameraName READ cameraName NOTIFY statusChanged)
@@ -92,6 +94,10 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantList availableGestures READ availableGestures CONSTANT)
     Q_PROPERTY(QVariantList gestureMappings READ gestureMappings NOTIFY gestureMappingsChanged)
 
+    // Tracking debug overlay (M2.6 prep, FR-09/FR-10).
+    Q_PROPERTY(bool showTrackingOverlay READ showTrackingOverlay WRITE setShowTrackingOverlay NOTIFY trackingOverlayChanged)
+    Q_PROPERTY(QVariantMap trackingOverlay READ trackingOverlay NOTIFY trackingOverlayChanged)
+
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
                     QObject* parent = nullptr, std::filesystem::path presetStorePath = {});
@@ -104,6 +110,8 @@ public:
 
     [[nodiscard]] QString activeNav() const { return activeNav_; }
     void                  setActiveNav(const QString& nav);
+    [[nodiscard]] bool    theaterMode() const { return theaterMode_; }
+    void                  setTheaterMode(bool enabled);
 
     [[nodiscard]] bool    cameraConnected() const;
     [[nodiscard]] QString cameraName() const { return cameraName_; }
@@ -165,11 +173,18 @@ public:
     [[nodiscard]] QVariantList cameraControls() const;
     [[nodiscard]] QVariantList availableGestures() const;
     [[nodiscard]] QVariantList gestureMappings() const;
+    [[nodiscard]] bool         showTrackingOverlay() const { return showTrackingOverlay_; }
+    void                       setShowTrackingOverlay(bool show);
+    [[nodiscard]] QVariantMap  trackingOverlay() const { return trackingOverlay_; }
 
-    // C++ access for preview items.
+    // C++ access for preview items & M2.6 tracking debug snapshot ingestion.
     [[nodiscard]] app::EngineController& engineController() const noexcept { return controller_; }
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
     void                                 updateTelemetry(double fps, double frameMs);
+    void applyTrackingSnapshot(const tracking::TrackingResult& result,
+                               const QString& backend = QStringLiteral("GPU"),
+                               double latencyMs = 0.0,
+                               const QString& gestureLabel = {});
 
     // QML-invokable studio actions (forwarded to EngineController).
     Q_INVOKABLE void toggleCleanOutput();
@@ -179,6 +194,8 @@ public:
     Q_INVOKABLE void clearBackgroundPlate();
     Q_INVOKABLE void setPreviewEnabled(bool enabled);
     Q_INVOKABLE void addLayer(const QString& effectTypeId);
+    Q_INVOKABLE void duplicateLayer(const QString& layerId);
+    Q_INVOKABLE void resetLayerParams(const QString& layerId);
     Q_INVOKABLE void removeLayer(const QString& layerId);
     Q_INVOKABLE void toggleLayerEnabled(const QString& layerId);
     Q_INVOKABLE void moveLayer(const QString& layerId, int delta);
@@ -216,6 +233,7 @@ public:
 signals:
     void rhiNameChanged();
     void activeNavChanged();
+    void theaterModeChanged();
     void statusChanged();
     void telemetryChanged();
     void libraryFilterChanged();
@@ -225,6 +243,7 @@ signals:
     void presetsChanged();
     void assetsChanged();
     void gestureMappingsChanged();
+    void trackingOverlayChanged();
     void burstTriggered(const QString& layerId);
 
 private:
@@ -240,6 +259,7 @@ private:
         QString name;
         QString format;
         QString dimensions;
+        QString previewUrl;
         int     sizeKb  = 0;
         bool    builtin = false;
     };
@@ -270,6 +290,7 @@ private:
     QString adapterName_;
     QString rhiName_    = QStringLiteral("Direct3D 11");
     QString activeNav_  = QStringLiteral("studio");
+    bool    theaterMode_ = false;
     QString cameraName_ = QStringLiteral("No Camera");
 
     app::EngineStatus                 status_{};
@@ -294,6 +315,8 @@ private:
     QString                                 assetImportError_;
     std::vector<gesture::GestureDescriptor> availableGestures_;
     std::vector<gesture::GestureMapping>    gestureMappings_;
+    bool                                    showTrackingOverlay_ = false;
+    QVariantMap                             trackingOverlay_;
 };
 
 }  // namespace danji::ui

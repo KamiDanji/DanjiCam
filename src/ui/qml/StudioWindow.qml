@@ -22,7 +22,7 @@ Window {
         onActivated: root.viewModel.toggleCleanOutput()
     }
 
-    // Studio layer-stack Undo / Redo shortcuts (Ctrl+Z / Ctrl+Y).
+    // Studio layer-stack Undo / Redo / Duplicate shortcuts.
     Shortcut {
         sequence: StandardKey.Undo
         onActivated: root.viewModel.undo()
@@ -30,6 +30,14 @@ Window {
     Shortcut {
         sequence: StandardKey.Redo
         onActivated: root.viewModel.redo()
+    }
+    Shortcut {
+        sequence: "Ctrl+D"
+        onActivated: {
+            if (root.viewModel.selectedLayerId.length > 0) {
+                root.viewModel.duplicateLayer(root.viewModel.selectedLayerId)
+            }
+        }
     }
 
     Column {
@@ -64,21 +72,26 @@ Window {
                     spacing: 12
 
                     Column {
-                        width: root.viewModel.activeNav === "layers"
-                               ? parent.width - 432
-                               : parent.width - 352
+                        width: root.viewModel.theaterMode
+                               ? parent.width
+                               : (root.viewModel.activeNav === "layers"
+                                  ? parent.width - 432
+                                  : parent.width - 352)
                         height: parent.height
                         spacing: 12
 
                         PreviewCanvas {
                             width: parent.width
-                            height: root.viewModel.activeNav === "effects"
-                                    ? parent.height - 272
-                                    : parent.height - 208
+                            height: root.viewModel.theaterMode
+                                    ? parent.height
+                                    : (root.viewModel.activeNav === "effects"
+                                       ? parent.height - 272
+                                       : parent.height - 208)
                             viewModel: root.viewModel
                         }
 
                         EffectLibraryPanel {
+                            visible: !root.viewModel.theaterMode
                             width: parent.width
                             height: root.viewModel.activeNav === "effects" ? 260 : 196
                             viewModel: root.viewModel
@@ -86,6 +99,7 @@ Window {
                     }
 
                     ActiveLayersPanel {
+                        visible: !root.viewModel.theaterMode
                         width: root.viewModel.activeNav === "layers" ? 420 : 340
                         height: parent.height
                         viewModel: root.viewModel
