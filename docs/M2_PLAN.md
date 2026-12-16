@@ -135,7 +135,13 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   at 30.2 Hz, 30 ms from capture, 3.5 ms of inference, with the output still at 60 fps. The UI
   side (feeding `applyTrackingSnapshot`, the gesture label, mapping UI) is Antigravity's, tracked
   in an issue.
-- **Next: M2.7**, P6 on Brio clips.
+- **M2.7 preparation (2026-12-16).** `tools/clip_eval` runs the engine on every frame of a video,
+  through the same GPU conversion as the camera. `mediapipe_video_reference.py` and
+  `compare_clip.py` compare it with MediaPipe on the same frames. Gesture clips become fixtures
+  (hand landmarks only) that `tests/unit/gesture/fixture_test.cpp` replays. The first run found
+  pose jitter from unsmoothed crop placement: fixed by smoothing the alignment points as MediaPipe
+  does (still-image jitter 3.1 → 0.19 px).
+- **Next: M2.7**, the owner's Brio clips, then ADR-0007 and the FR-09 thresholds.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late
