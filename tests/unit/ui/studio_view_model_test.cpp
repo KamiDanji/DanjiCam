@@ -391,5 +391,49 @@ TEST(StudioViewModelTest, DuplicateResetLayerAndTheaterMode) {
     EXPECT_EQ(vm.layers().size(), initialCount);
 }
 
+TEST(StudioViewModelTest, SurfacesM2TrackingStatusAndTelemetry) {
+    ScopedTempPath store("danjicam_test_m2_tracking_status.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    EXPECT_EQ(vm.trackingStateText(), QStringLiteral("Off"));
+    EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("idle"));
+
+    tracking::TrackingStatus loading{};
+    loading.state = tracking::TrackingState::Loading;
+    controller.simulateTrackingStatus(loading);
+    EXPECT_EQ(vm.trackingStateText(), QStringLiteral("Loading Models..."));
+    EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("warn"));
+
+    tracking::TrackingStatus running{};
+    running.state       = tracking::TrackingState::Running;
+    running.provider    = "TensorRT-RTX";
+    running.rateHz      = 30.0f;
+    running.latencyMs   = 18.5f;
+    running.inferenceMs = 4.1f;
+    controller.simulateTrackingStatus(running);
+    EXPECT_EQ(vm.trackingStateText(), QStringLiteral("Running"));
+    EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("ok"));
+    EXPECT_EQ(vm.trackingProvider(), QStringLiteral("TensorRT-RTX"));
+    EXPECT_NEAR(vm.trackingRateHz(), 30.0, 1e-2);
+    EXPECT_NEAR(vm.trackingLatencyMs(), 18.5, 1e-2);
+    EXPECT_NEAR(vm.trackingInferenceMs(), 4.1, 1e-2);
+    EXPECT_FALSE(vm.trackingDegraded());
+
+    running.degraded = true;
+    controller.simulateTrackingStatus(running);
+    EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("warn"));
+    EXPECT_TRUE(vm.trackingDegraded());
+
+    tracking::TrackingStatus unavail{};
+    unavail.state     = tracking::TrackingState::Unavailable;
+    unavail.lastError = "No GPU inference provider";
+    controller.simulateTrackingStatus(unavail);
+    EXPECT_EQ(vm.trackingStateText(), QStringLiteral("Unavailable"));
+    EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("error"));
+    EXPECT_EQ(vm.trackingLastError(), QStringLiteral("No GPU inference provider"));
+}
+
 }  // namespace
 }  // namespace danji::ui

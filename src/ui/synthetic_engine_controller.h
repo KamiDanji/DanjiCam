@@ -65,6 +65,7 @@ public:
     void updateTelemetry(float fps, float gpuFrameMs);
     void setVirtualCameraConnected(bool connected);
     void simulateOutputFault(app::OutputFault fault, std::string message);
+    void simulateTrackingStatus(const tracking::TrackingStatus& tracking);
     [[nodiscard]] bool previewEnabled() const noexcept;
     [[nodiscard]] std::uint64_t triggerCount() const noexcept;
 

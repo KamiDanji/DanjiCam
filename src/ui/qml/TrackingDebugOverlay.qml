@@ -131,7 +131,9 @@ Item {
         width: hudRow.implicitWidth + 16
         radius: 4
         color: "#cc0e1118"
-        border.color: (root.snap && root.snap.degraded) ? Theme.warning : Theme.cyan
+        border.color: (root.viewModel.trackingStateLevel === "error") ? Theme.danger
+                      : (((root.snap && root.snap.degraded) || root.viewModel.trackingStateLevel === "warn")
+                         ? Theme.warning : Theme.cyan)
 
         Row {
             id: hudRow
@@ -145,7 +147,9 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 color: (root.snap && root.snap.active)
                        ? ((root.snap.degraded) ? Theme.warning : Theme.success)
-                       : Theme.textMuted
+                       : (root.viewModel.trackingStateLevel === "ok" ? Theme.success
+                          : (root.viewModel.trackingStateLevel === "warn" ? Theme.warning
+                             : (root.viewModel.trackingStateLevel === "error" ? Theme.danger : Theme.textMuted)))
             }
 
             Text {
@@ -153,7 +157,13 @@ Item {
                       ? qsTr("Tracking · %1 · %2 ms")
                         .arg(root.snap.backend || "GPU")
                         .arg(Number(root.snap.latencyMs || 0).toFixed(1))
-                      : qsTr("Tracking HUD · Waiting for M2.6 stream")
+                      : (root.viewModel.trackingStateText === "Running"
+                         ? qsTr("Tracking · %1 · %2 Hz · %3 ms lat (%4 ms inf)")
+                           .arg(root.viewModel.trackingProvider.length > 0 ? root.viewModel.trackingProvider : "GPU")
+                           .arg(root.viewModel.trackingRateHz.toFixed(1))
+                           .arg(root.viewModel.trackingLatencyMs.toFixed(1))
+                           .arg(root.viewModel.trackingInferenceMs.toFixed(1))
+                         : qsTr("Tracking HUD · %1").arg(root.viewModel.trackingStateText))
                 color: Theme.textPrimary
                 font.pixelSize: 10
                 font.bold: true

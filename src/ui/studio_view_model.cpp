@@ -177,6 +177,10 @@ void StudioViewModel::applyStatus(const app::EngineStatus& status) {
         status_.emergencyHotkey != status.emergencyHotkey ||
         status_.emergencyHotkeyRegistered != status.emergencyHotkeyRegistered ||
         status_.emergencyHotkeyDisplay != status.emergencyHotkeyDisplay ||
+        status_.tracking.state != status.tracking.state ||
+        status_.tracking.provider != status.tracking.provider ||
+        status_.tracking.degraded != status.tracking.degraded ||
+        status_.tracking.lastError != status.tracking.lastError ||
         status_.presence != status.presence ||
         status_.hasBackgroundPlate != status.hasBackgroundPlate;
 
@@ -291,6 +295,30 @@ bool StudioViewModel::preferFrameRateSupported() const {
 bool StudioViewModel::preferFrameRate() const {
     const auto val = controller_.cameraControl(capture::CameraControl::PreferFrameRate);
     return val.has_value() && *val != 0;
+}
+
+QString StudioViewModel::trackingStateText() const {
+    switch (status_.tracking.state) {
+        case tracking::TrackingState::Off: return QStringLiteral("Off");
+        case tracking::TrackingState::Loading: return QStringLiteral("Loading Models...");
+        case tracking::TrackingState::Running: return QStringLiteral("Running");
+        case tracking::TrackingState::Unavailable: return QStringLiteral("Unavailable");
+    }
+    return QStringLiteral("Off");
+}
+
+QString StudioViewModel::trackingStateLevel() const {
+    switch (status_.tracking.state) {
+        case tracking::TrackingState::Running:
+            return status_.tracking.degraded ? QStringLiteral("warn") : QStringLiteral("ok");
+        case tracking::TrackingState::Loading:
+            return QStringLiteral("warn");
+        case tracking::TrackingState::Unavailable:
+            return QStringLiteral("error");
+        case tracking::TrackingState::Off:
+        default:
+            return QStringLiteral("idle");
+    }
 }
 
 QString StudioViewModel::presenceStateText() const {

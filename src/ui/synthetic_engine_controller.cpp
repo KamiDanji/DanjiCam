@@ -388,6 +388,16 @@ void SyntheticEngineController::simulateOutputFault(app::OutputFault fault, std:
     notifyStatus(snap);
 }
 
+void SyntheticEngineController::simulateTrackingStatus(const tracking::TrackingStatus& tracking) {
+    app::EngineStatus snap;
+    {
+        std::scoped_lock lk(mutex_);
+        status_.tracking = tracking;
+        snap             = status_;
+    }
+    notifyStatus(snap);
+}
+
 bool SyntheticEngineController::previewEnabled() const noexcept {
     std::scoped_lock lock(mutex_);
     return previewEnabled_;
