@@ -17,8 +17,14 @@
 - **Triggers.** `trigger(layerId)` is thread-safe; the next `compose()` increments that layer's `triggerGeneration`, restarts `timeSinceTrigger` and calls the effect's `reset()`.
 - `deltaTime` is the time since the previous compose, clamped to 0–100 ms. `frameIndex` counts composes.
 - `CompositorInput::context` is the compose thread's deferred context; `assets` is passed to effects (null until the asset store is wired, M5).
-- Disappearance and the background plate arrive in M3.4: until then `presence()` is `Visible` and `captureBackgroundPlate` returns `Unsupported`.
+- See "Disappearance (M3.4)" below.
 - Tests (WARP): blending and opacity against expected pixels, layer order, skipped layers, triggers, instances kept across edits, and every built-in effect composing in one stack.
 
 ## The compose thread (Pipeline)
 `app::Pipeline` owns the compositor and a deferred context, and runs the "Danji compose" thread: take a tick (`OutputEngine::waitComposeTick`), compose with the newest tracking result and layer snapshot, `FinishCommandList`, publish. A compose error or exception publishes a package without a frame (Clean for that tick). Layer edits (UI or gestures) go through the control thread: `prepareLayers`, then the new snapshot.
+
+## Disappearance (M3.4)
+- **Plate.** `captureBackgroundPlate()` and `clearBackgroundPlate()` are thread-safe latches; the next `compose()` copies its camera frame into the plate (an output-sized RGBA16F texture made at creation) or drops it. `hasBackgroundPlate()` is thread-safe. The plate is kept across Clean/Processed toggles and camera mode switches, not across restarts (Q-04).
+- **State machine.** `requestDisappear()` needs a plate: without one it is dropped at once (logged), so a plate captured later does not replay an old request. A progress value moves toward its target (1 = gone) at 1 / `CompositorOptions::transition` per second (default 0.5 s, the owner's choice): `Visible → Disappearing → Disappeared`, and `Reappearing → Visible` after `requestReappear()`. A request mid-transition reverses it from where it is. `Disappeared` lasts until a reappear request or `clearBackgroundPlate()` (which brings the user back at once). While Clean is selected `compose()` is not called, so the state and the dissolve pause.
+- **Rendering.** With progress > 0 the composite's base is `lerp(camera, plate, fill × progress)`, where fill is the tracking matte dilated (largest value on two rings of 3 and 1.5 matte texels) and feathered (`smoothstep(0.1, 0.6)`); without a matte (tracking off) fill is 1, so the whole frame dissolves to the plate. Layers are drawn on top, so effects show over the empty room.
+- **Known limits.** The camera's exposure and white balance are not locked while a plate is active (needs capture controls), so the fill can show if the lighting changes; capture the plate again. The matte trails fast movement by one tracking result (about 30 ms); the dilation covers most of it.

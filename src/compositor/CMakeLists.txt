@@ -10,7 +10,7 @@ danji_add_subsystem(compositor
 set(compositor_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(compositor_shader_src "${PROJECT_SOURCE_DIR}/resources/shaders/compositor/blend.hlsl")
 set(compositor_shader_headers "")
-foreach(entry IN ITEMS VSFullscreen:vs_5_0 PSBlend:ps_5_0)
+foreach(entry IN ITEMS VSFullscreen:vs_5_0 PSBlend:ps_5_0 PSDisappear:ps_5_0)
     string(REPLACE ":" ";" parts "${entry}")
     list(GET parts 0 name)
     list(GET parts 1 profile)

@@ -27,9 +27,9 @@ A missing or busy camera is not an error. The output shows the "camera unavailab
 `apps/danjicam` uses the real engine. `--synthetic` keeps the UI's `SyntheticEngineController`.
 
 What M1 does not have yet:
-- `setEmergencyHotkey` and `captureBackgroundPlate` return `Unsupported`, and `emergencyHotkeyRegistered` is false. The hotkey arrives in M4, the plate in M3.4.
+- `setEmergencyHotkey` and `captureBackgroundPlate` return `Unsupported`, and `emergencyHotkeyRegistered` is false. The hotkey arrives in M4.
 - `availableGestures()` is empty (M2).
-- Effects (M3): `setLayerStack` and the gesture actions (toggle layer, set a parameter) reach the output on the next frame; new effects are prepared first on the control thread (shader compilation), so a newly added layer appears once it is ready. `triggerEffect` reaches the layer's effect on the next frame. `requestDisappear` and `requestReappear` do nothing yet (M3.4).
+- Effects (M3): `setLayerStack` and the gesture actions (toggle layer, set a parameter) reach the output on the next frame; new effects are prepared first on the control thread (shader compilation), so a newly added layer appears once it is ready. `triggerEffect` reaches the layer's effect on the next frame. Disappearance (M3.4): `captureBackgroundPlate()` always succeeds and takes the plate from the next Processed frame (step out of view first; while Clean is selected it waits); `status().hasBackgroundPlate` turns true when it is taken. `requestDisappear()` without a plate is ignored. `status().presence` follows the dissolve; the state survives Ctrl+Alt+0 toggles. See `docs/api/compositor.md`.
 - The layer stack and gesture mappings are stored and published, so the UI works against them.
 - `outputFault` follows the Processed path (`Degraded`, `Latched`; `None` while Clean is selected). `gpuFrameMs` is 0 (M5).
 

@@ -49,7 +49,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M0 | Architecture, bootstrap, dependencies, CI, Windows build | **Done.** PR #1 (docs), PR #4 (build) merged into `develop` |
 | M1 | Camera capture and preview | **Done** 2026-12-16. PRs #24–#29 and #32. The Studio shows the live Brio at 1080p60 and 4K30; output 60.0 fps with 0 late ticks; replug recovery and steady-state zero allocations verified |
 | M2 | Tracking integration | **Done** 2026-12-16. PRs #37–#53. Face, pose, hands, expressions and segmentation at 30 Hz on the GPU, gestures driving actions, p95 latency 38 ms, output unaffected |
-| M3 | VFX integration | **In progress.** Plan approved 2026-12-16 (`docs/M3_PLAN.md`; background capture button, 0.5 s dissolve). M3.1–M3.3 compositor, compose thread and Processed fault policy in review (PR #66); disappearance (M3.4) next. Effects library by Antigravity |
+| M3 | VFX integration | **In progress.** Plan approved 2026-12-16 (`docs/M3_PLAN.md`; background capture button, 0.5 s dissolve). M3.1–M3.3 compositor, compose thread and Processed fault policy done (PR #66); disappearance (M3.4) in review; validation (M3.5) next. Effects library by Antigravity |
 | M4 | Virtual camera output | **In progress.** Plan approved 2026-12-16. M4.1 transport done (PR #59); M4.2 media source DLL done (PR #60); M4.3–M4.5 done (PR #62); owner verified Discord 2026-12-16 (camera listed, live video, Ctrl+Alt+0, offline card). M4.6 soak pending |
 | M5 | Studio UI | Not started (Antigravity) |
 | M6 | Optimize and release | Not started (needs P8) |

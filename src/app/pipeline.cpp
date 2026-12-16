@@ -300,12 +300,28 @@ public:
     }
 
     // ---- Disappearance (M3) ----
-    void requestDisappear() override { log::debug("engine: disappearance arrives with the compositor (M3)"); }
-    void requestReappear() override {}
-    Result<void> captureBackgroundPlate() override {
-        return makeError(ErrorCode::Unsupported, "the background plate arrives with the compositor (M3)");
+    // Requests are latched in the compositor and applied by the next Processed
+    // frame; while Clean is selected they wait (and the state is kept, §7.2).
+    void requestDisappear() override {
+        log::info("engine: disappear requested");
+        compositor_->requestDisappear();
+        post([this] { statusDirty_ = true; });
     }
-    void clearBackgroundPlate() override {}
+    void requestReappear() override {
+        log::info("engine: reappear requested");
+        compositor_->requestReappear();
+        post([this] { statusDirty_ = true; });
+    }
+    Result<void> captureBackgroundPlate() override {
+        log::info("engine: background plate requested");
+        compositor_->captureBackgroundPlate();
+        post([this] { statusDirty_ = true; });
+        return {};
+    }
+    void clearBackgroundPlate() override {
+        compositor_->clearBackgroundPlate();
+        post([this] { statusDirty_ = true; });
+    }
 
     // ---- Preview ----
     void setPreviewEnabled(bool enabled) override { preview_->setEnabled(enabled); }
@@ -660,6 +676,8 @@ private:
                             : stats.processed == output::ProcessedState::Degraded ? OutputFault::Degraded
                                                                                   : OutputFault::None;
         if (s.requestedSource == output::OutputSource::Clean) s.outputFault = OutputFault::None;
+        s.presence           = compositor_->presence();
+        s.hasBackgroundPlate = compositor_->hasBackgroundPlate();
         s.outputFps       = stats.outputFps;
         s.tracking        = tracking_ ? tracking_->status() : tracking::TrackingStatus{};
         {

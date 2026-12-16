@@ -135,9 +135,6 @@ TEST_F(EngineTest, LayerStackIsKeptAndPublished) {
 }
 
 TEST_F(EngineTest, M1ReportsWhatIsNotAvailableYet) {
-    const auto plate = engine_->captureBackgroundPlate();
-    ASSERT_FALSE(plate.has_value());
-    EXPECT_EQ(plate.error().code, ErrorCode::Unsupported);
     const auto hotkey = engine_->setEmergencyHotkey({.modifiers = 0x0003, .virtualKey = '9'});
     ASSERT_FALSE(hotkey.has_value());
     EXPECT_EQ(hotkey.error().code, ErrorCode::Unsupported);
@@ -145,6 +142,28 @@ TEST_F(EngineTest, M1ReportsWhatIsNotAvailableYet) {
     EXPECT_EQ(status.emergencyHotkeyDisplay, "Ctrl+Alt+0");
     EXPECT_FALSE(status.emergencyHotkeyRegistered);
     EXPECT_EQ(status.outputFault, OutputFault::None);
+}
+
+// FR-12 / §7.5: the user disappears into the plate, and the state is kept while
+// the emergency toggle shows the clean camera (the compositor is not called).
+TEST_F(EngineTest, DisappearanceSurvivesEmergencyToggles) {
+    ASSERT_TRUE(waitFor([&] { return engine_->status().effectiveSource == output::OutputSource::Processed; }));
+    engine_->requestDisappear();  // no plate yet: ignored
+    ASSERT_TRUE(engine_->captureBackgroundPlate().has_value());
+    ASSERT_TRUE(waitFor([&] { return engine_->status().hasBackgroundPlate; }));
+    EXPECT_EQ(engine_->status().presence, compositor::PresenceState::Visible);
+    engine_->requestDisappear();
+    ASSERT_TRUE(waitFor([&] { return engine_->status().presence == compositor::PresenceState::Disappeared; }));
+    for (int i = 0; i < 3; ++i) {
+        engine_->setOutputSource(output::OutputSource::Clean);
+        ASSERT_TRUE(waitFor([&] { return engine_->status().effectiveSource == output::OutputSource::Clean; }));
+        EXPECT_EQ(engine_->status().presence, compositor::PresenceState::Disappeared);
+        engine_->setOutputSource(output::OutputSource::Processed);
+        ASSERT_TRUE(waitFor([&] { return engine_->status().effectiveSource == output::OutputSource::Processed; }));
+        EXPECT_EQ(engine_->status().presence, compositor::PresenceState::Disappeared);
+    }
+    engine_->requestReappear();
+    EXPECT_TRUE(waitFor([&] { return engine_->status().presence == compositor::PresenceState::Visible; }));
 }
 
 TEST_F(EngineTest, TrackingIsOffOnASoftwareAdapter) {

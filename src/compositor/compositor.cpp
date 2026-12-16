@@ -2,13 +2,14 @@
 // the Processed frame, recorded into the compose thread's deferred context.
 // One effect instance per layer id. Effects are prepared by prepareLayers() off the
 // compose thread and adopted by compose(); nothing is created per frame.
-// Disappearance arrives in M3.4.
+// Disappearance (M3.4): the base is lerp(camera, plate, matte * progress).
 #include <danji/compositor/compositor.h>
 
 #include <danji/core/log.h>
 #include <danji/gpu/texture_pool.h>
 
 #include "blend_PSBlend.h"
+#include "blend_PSDisappear.h"
 #include "blend_VSFullscreen.h"
 
 #include <wrl/client.h>
@@ -33,6 +34,16 @@ struct BlendConstants {
     float         pad[2] = {};
 };
 
+struct DisappearConstants {
+    float         progress = 0.f;
+    std::uint32_t hasMatte = 0;
+    float         frameSize[2] = {};
+    float         dilateUv[2] = {};
+    float         pad[2] = {};
+};
+
+constexpr float kDilateMatteTexels = 3.f;  // of the 256x256 matte: about 22 px at 1920 wide
+
 struct LayerState {
     std::string                  id;
     std::string                  effectType;
@@ -44,7 +55,8 @@ struct LayerState {
 class CompositorImpl final : public Compositor {
 public:
     CompositorImpl(gpu::GpuDevice& device, const vfx::EffectRegistry& registry, const CompositorOptions& options)
-        : device_(device), registry_(registry), size_(options.outputSize), pool_(device.device(), kFramePool) {}
+        : device_(device), registry_(registry), size_(options.outputSize), transition_(options.transition),
+          pool_(device.device(), kFramePool) {}
 
     ~CompositorImpl() override {
         for (auto& l : layers_) {
@@ -99,10 +111,19 @@ public:
         };
         if (auto r = check(dev.CreateVertexShader(kVSFullscreen, sizeof(kVSFullscreen), nullptr, &vs_), "compositor VS"); !r) return r;
         if (auto r = check(dev.CreatePixelShader(kPSBlend, sizeof(kPSBlend), nullptr, &ps_), "compositor PS"); !r) return r;
+        if (auto r = check(dev.CreatePixelShader(kPSDisappear, sizeof(kPSDisappear), nullptr, &psDisappear_), "disappear PS"); !r) return r;
+        const D3D11_BUFFER_DESC dcb{sizeof(DisappearConstants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
+                                    D3D11_CPU_ACCESS_WRITE, 0, 0};
+        if (auto r = check(dev.CreateBuffer(&dcb, nullptr, &disappearConstants_), "disappear constants"); !r) return r;
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (auto r = check(dev.CreateSamplerState(&sd, &linearClamp_), "compositor sampler"); !r) return r;
         const D3D11_BUFFER_DESC cb{sizeof(BlendConstants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER,
                                    D3D11_CPU_ACCESS_WRITE, 0, 0};
         if (auto r = check(dev.CreateBuffer(&cb, nullptr, &constants_), "compositor constants"); !r) return r;
-        for (auto* t : {&scratch_, &layer_}) {
+        for (auto* t : {&scratch_, &layer_, &plate_}) {
             D3D11_TEXTURE2D_DESC d{};
             d.Width = size_.width;
             d.Height = size_.height;
@@ -131,6 +152,9 @@ public:
             lastTime_ == Timestamp{} ? Duration::zero() : std::clamp(in.outputTime - lastTime_, Duration::zero(), kMaxDelta);
         lastTime_ = in.outputTime;
         ++frameIndex_;
+        ID3D11DeviceContext3& ctx = *in.context;
+        applyPlate(ctx, *in.camera);
+        advancePresence(delta);
 
         // Enabled layers with a working effect, in order (indexes into the snapshot and layers_).
         std::size_t active = 0;
@@ -139,19 +163,22 @@ public:
                 if (isActive(in.layers->layers[i], i)) ++active;
             }
         }
-        if (active == 0) return in.camera;  // nothing to draw: Processed is the camera frame
+        if (active == 0 && progress_ <= 0.f) return in.camera;  // nothing to draw: Processed is the camera frame
 
         auto out = pool_.acquire({size_, gpu::PixelFormat::RGBA16F}, in.camera->id, in.camera->captureTime);
         if (!out) return std::unexpected(out.error());
-        ID3D11DeviceContext3& ctx = *in.context;
         // Ping-pong so that the last blend lands in the pooled frame.
         Target outTarget{(*out)->texture, (*out)->srv, (*out)->rtv};
         Target* cur = (active % 2 == 0) ? &outTarget : &scratch_;
         Target* other = (cur == &outTarget) ? &scratch_ : &outTarget;
-        ctx.CopyResource(cur->texture.Get(), in.camera->texture.Get());
 
         ID3D11ShaderResourceView* matte =
             (in.tracking && in.tracking->segmentation) ? in.tracking->segmentation->srv.Get() : nullptr;
+        if (progress_ > 0.f) {
+            disappear(ctx, *in.camera, matte, *cur);  // plate where the user is, then the layers
+        } else {
+            ctx.CopyResource(cur->texture.Get(), in.camera->texture.Get());
+        }
         for (std::size_t i = 0; i < in.layers->layers.size(); ++i) {
             const vfx::Layer& layer = in.layers->layers[i];
             if (!isActive(layer, i)) continue;
@@ -190,13 +217,20 @@ public:
         pendingTriggers_.emplace_back(layerId);
     }
 
-    void requestDisappear() noexcept override {}
-    void requestReappear() noexcept override {}
-    [[nodiscard]] PresenceState presence() const noexcept override { return PresenceState::Visible; }
-    Result<void> captureBackgroundPlate(const gpu::GpuFramePtr&) override {
-        return makeError(ErrorCode::Unsupported, "disappearance arrives in M3.4");
+    // Without a plate the request is dropped now, so a plate captured later does
+    // not make the user vanish from an old request.
+    void requestDisappear() noexcept override {
+        if (!hasPlate_.load(std::memory_order_acquire)) {
+            log::warn("compositor: disappear ignored: no background plate (capture one first)");
+            return;
+        }
+        request_.store(Request::Disappear, std::memory_order_release);
     }
-    void clearBackgroundPlate() override {}
+    void requestReappear() noexcept override { request_.store(Request::Reappear, std::memory_order_release); }
+    [[nodiscard]] PresenceState presence() const noexcept override { return presence_.load(std::memory_order_acquire); }
+    void captureBackgroundPlate() noexcept override { plateRequest_.store(PlateRequest::Capture, std::memory_order_release); }
+    void clearBackgroundPlate() noexcept override { plateRequest_.store(PlateRequest::Clear, std::memory_order_release); }
+    [[nodiscard]] bool hasBackgroundPlate() const noexcept override { return hasPlate_.load(std::memory_order_acquire); }
 
 private:
     struct Target {
@@ -204,6 +238,83 @@ private:
         ComPtr<ID3D11ShaderResourceView> srv;
         ComPtr<ID3D11RenderTargetView>   rtv;
     };
+
+    enum class Request : std::uint8_t { None, Disappear, Reappear };
+    enum class PlateRequest : std::uint8_t { None, Capture, Clear };
+
+    void applyPlate(ID3D11DeviceContext3& ctx, const gpu::GpuFrame& camera) {
+        switch (plateRequest_.exchange(PlateRequest::None, std::memory_order_acq_rel)) {
+            case PlateRequest::Capture:
+                ctx.CopyResource(plate_.texture.Get(), camera.texture.Get());
+                hasPlate_.store(true, std::memory_order_release);
+                log::info("compositor: background plate captured");
+                break;
+            case PlateRequest::Clear:
+                hasPlate_.store(false, std::memory_order_release);
+                target_ = 0.f;
+                progress_ = 0.f;  // nothing to fill with: the user is back at once
+                log::info("compositor: background plate cleared");
+                break;
+            case PlateRequest::None: break;
+        }
+    }
+
+    // The state machine (ARCHITECTURE §8): progress moves toward the target at
+    // 1 / transition per second; requests only change the target.
+    void advancePresence(Duration delta) {
+        switch (request_.exchange(Request::None, std::memory_order_acq_rel)) {
+            case Request::Disappear:
+                if (hasPlate_.load(std::memory_order_acquire)) target_ = 1.f;  // the plate may have been cleared since
+                break;
+            case Request::Reappear: target_ = 0.f; break;
+            case Request::None: break;
+        }
+        const float step = transition_ > Duration::zero()
+                               ? static_cast<float>(std::chrono::duration<double>(delta) / std::chrono::duration<double>(transition_))
+                               : 1.f;
+        progress_ = target_ > progress_ ? std::min(target_, progress_ + step) : std::max(target_, progress_ - step);
+        const PresenceState state = target_ == 1.f ? (progress_ >= 1.f ? PresenceState::Disappeared : PresenceState::Disappearing)
+                                                   : (progress_ <= 0.f ? PresenceState::Visible : PresenceState::Reappearing);
+        presence_.store(state, std::memory_order_release);
+    }
+
+    void disappear(ID3D11DeviceContext3& ctx, const gpu::GpuFrame& camera, ID3D11ShaderResourceView* matte, const Target& dst) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (SUCCEEDED(ctx.Map(disappearConstants_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            DisappearConstants c;
+            c.progress = progress_;
+            c.hasMatte = matte != nullptr ? 1u : 0u;
+            c.frameSize[0] = static_cast<float>(size_.width);
+            c.frameSize[1] = static_cast<float>(size_.height);
+            c.dilateUv[0] = c.dilateUv[1] = kDilateMatteTexels / 256.f;
+            *static_cast<DisappearConstants*>(m.pData) = c;
+            ctx.Unmap(disappearConstants_.Get(), 0);
+        }
+        bindFullscreen(ctx, dst, psDisappear_.Get());
+        ID3D11ShaderResourceView* srvs[] = {camera.srv.Get(), plate_.srv.Get(), matte};
+        ctx.PSSetShaderResources(0, 3, srvs);
+        ctx.PSSetSamplers(0, 1, linearClamp_.GetAddressOf());
+        ctx.PSSetConstantBuffers(1, 1, disappearConstants_.GetAddressOf());
+        ctx.Draw(3, 0);
+    }
+
+    // Unbinds everything, then sets the full-screen triangle pipeline into `dst`.
+    void bindFullscreen(ID3D11DeviceContext3& ctx, const Target& dst, ID3D11PixelShader* ps) {
+        unbind(ctx);
+        const D3D11_VIEWPORT vp{0, 0, static_cast<float>(size_.width), static_cast<float>(size_.height), 0, 1};
+        ctx.RSSetViewports(1, &vp);
+        ctx.RSSetState(nullptr);
+        ctx.OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        ctx.OMSetDepthStencilState(nullptr, 0);
+        ctx.OMSetRenderTargets(1, dst.rtv.GetAddressOf(), nullptr);
+        ctx.IASetInputLayout(nullptr);
+        ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx.VSSetShader(vs_.Get(), nullptr, 0);
+        ctx.GSSetShader(nullptr, nullptr, 0);
+        ctx.HSSetShader(nullptr, nullptr, 0);
+        ctx.DSSetShader(nullptr, nullptr, 0);
+        ctx.PSSetShader(ps, nullptr, 0);
+    }
 
     [[nodiscard]] bool isActive(const vfx::Layer& layer, std::size_t i) const {
         return layer.enabled && layer.opacity > 0.f && i < layers_.size() && layers_[i].effect;
@@ -263,20 +374,7 @@ private:
             *static_cast<BlendConstants*>(m.pData) = {opacity, static_cast<std::uint32_t>(mode), {}};
             ctx.Unmap(constants_.Get(), 0);
         }
-        unbind(ctx);
-        const D3D11_VIEWPORT vp{0, 0, static_cast<float>(size_.width), static_cast<float>(size_.height), 0, 1};
-        ctx.RSSetViewports(1, &vp);
-        ctx.RSSetState(nullptr);
-        ctx.OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-        ctx.OMSetDepthStencilState(nullptr, 0);
-        ctx.OMSetRenderTargets(1, dst.rtv.GetAddressOf(), nullptr);
-        ctx.IASetInputLayout(nullptr);
-        ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ctx.VSSetShader(vs_.Get(), nullptr, 0);
-        ctx.GSSetShader(nullptr, nullptr, 0);
-        ctx.HSSetShader(nullptr, nullptr, 0);
-        ctx.DSSetShader(nullptr, nullptr, 0);
-        ctx.PSSetShader(ps_.Get(), nullptr, 0);
+        bindFullscreen(ctx, dst, ps_.Get());
         ID3D11ShaderResourceView* srvs[] = {below.srv.Get(), layer.srv.Get()};
         ctx.PSSetShaderResources(0, 2, srvs);
         ctx.PSSetConstantBuffers(0, 1, constants_.GetAddressOf());
@@ -298,11 +396,22 @@ private:
     gpu::GpuDevice&                        device_;
     const vfx::EffectRegistry&             registry_;
     Size2D                                 size_;
+    Duration                               transition_;
     gpu::TexturePool                       pool_;
     ComPtr<ID3D11VertexShader>             vs_;
     ComPtr<ID3D11PixelShader>              ps_;
     ComPtr<ID3D11Buffer>                   constants_;
-    Target                                 scratch_, layer_;
+    Target                                 scratch_, layer_, plate_;
+    ComPtr<ID3D11PixelShader>              psDisappear_;
+    ComPtr<ID3D11Buffer>                   disappearConstants_;
+    ComPtr<ID3D11SamplerState>             linearClamp_;
+    // Disappearance: requests are latched by any thread; the rest is compose-thread state.
+    std::atomic<Request>                   request_{Request::None};
+    std::atomic<PlateRequest>              plateRequest_{PlateRequest::None};
+    std::atomic<bool>                      hasPlate_{false};
+    std::atomic<PresenceState>             presence_{PresenceState::Visible};
+    float                                  target_ = 0.f;
+    float                                  progress_ = 0.f;
     std::vector<LayerState>                layers_;  // compose thread; parallel to layersSeen_->layers
     std::mutex                             effectsMutex_;
     std::vector<LayerState>                ready_;   // prepared, not yet adopted
