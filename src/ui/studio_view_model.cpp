@@ -219,7 +219,12 @@ void StudioViewModel::applyStatus(const app::EngineStatus& status) {
     if (stateChanged) {
         emit statusChanged();
     }
-    emit telemetryChanged();
+    const auto now = Clock::now();
+    if (stateChanged || lastTelemetryEmitTime_ == Timestamp{} ||
+        (now - lastTelemetryEmitTime_) >= std::chrono::milliseconds(250)) {
+        lastTelemetryEmitTime_ = now;
+        emit telemetryChanged();
+    }
 }
 
 void StudioViewModel::applyLayerStack(const vfx::LayerStack& stack) {

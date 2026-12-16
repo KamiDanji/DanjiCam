@@ -5,6 +5,10 @@
 #include <QQuickRhiItem>
 #include <QTimer>
 
+#include <cstdint>
+
+class QQuickWindow;
+
 namespace danji::app {
 class EngineController;
 }
@@ -39,9 +43,18 @@ protected:
 
 private:
     void syncPolling();
+    void attachWindowMoveHooks();
+    void onPollTick();
+    void onWindowMoved();
+
     StudioViewModel* viewModel_ = nullptr;
-    QTimer           standbyPollTimer_;
-    bool             active_ = false;
+    QQuickWindow*    hookedWindow_ = nullptr;
+    QTimer           pollTimer_;
+    QTimer           moveDebounceTimer_;
+    std::uint64_t    lastScheduledFence_ = 0;
+    std::uint64_t    lastScheduledGen_   = 0;
+    bool             windowMoving_       = false;
+    bool             active_             = false;
 };
 
 }  // namespace danji::ui
