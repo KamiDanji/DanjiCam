@@ -16,6 +16,11 @@ A missing or busy camera is not an error. The output shows the "camera unavailab
 `EngineOptions`:
 - `syntheticCamera` lists "Danji Synthetic Camera". The app turns it on in Debug builds, or with `--test-camera`.
 - `realCameras = false` lists only the synthetic camera (tests).
+- Tracking in the Studio (M2.6):
+  - `latestTracking()` returns the newest `TrackingResult`, or null while tracking is off, loading or has no result yet. It is an O(1) pointer copy that never blocks. Call it once per UI frame and do nothing when the pointer is unchanged; results arrive at about 30 Hz. Coordinates and conventions: `docs/api/tracking.md`. Hand points are in the unmirrored camera image, so a mirrored preview must flip x. `segmentation` lives on the engine's device; the UI must not use it.
+  - `onGestureEvent(callback)` reports every Begin and End event (not Hold), whether or not a mapping uses it. Callbacks run on the engine's control thread and must not block: post to the UI thread.
+  - Both have default implementations in `EngineController` (null, and an empty subscription), so a controller without tracking need not override them.
+  - With `EngineStatus::tracking` (provider, latency), this is everything `StudioViewModel::applyTrackingSnapshot` needs.
 - Gestures (M2.5): `availableGestures()` returns the built-in catalog. Mappings set with `setGestureMappings` are applied by the engine (`docs/api/gesture.md`, In the engine).
 - `tracking` (default on) builds the tracking engine (M2.4) and feeds it from the output thread. It stays off on a software adapter. `EngineStatus::tracking` reports its state, provider, rate and latency (`docs/api/tracking.md`); `state` is `Off` when there is no tracking engine.
 

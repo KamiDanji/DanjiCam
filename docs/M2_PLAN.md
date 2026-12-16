@@ -129,7 +129,13 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
     same hand, and the recognizer restarts a hand's motion history on a jump.
   - `TrackingResult::sourceSize` (additive) gives consumers the frame's aspect.
   - Recorded fixtures come with the Brio clips of M2.7.
-- **Next: M2.6**, tracking in the Studio.
+- **M2.6, tracking in the Studio, engine side (2026-12-16).** `EngineController::latestTracking()`
+  and `onGestureEvent()`, with default implementations so the synthetic controller is unchanged.
+  The hardware test runs the whole app pipeline (synthetic camera, RTX 4070): results reach the API
+  at 30.2 Hz, 30 ms from capture, 3.5 ms of inference, with the output still at 60 fps. The UI
+  side (feeding `applyTrackingSnapshot`, the gesture label, mapping UI) is Antigravity's, tracked
+  in an issue.
+- **Next: M2.7**, P6 on Brio clips.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late

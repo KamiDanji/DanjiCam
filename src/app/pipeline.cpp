@@ -242,6 +242,15 @@ public:
         post([this, m = std::move(mappings)]() mutable { mapper_.setMappings(std::move(m)); });
     }
 
+    // ---- Tracking in the Studio (M2.6) ----
+    std::shared_ptr<const tracking::TrackingResult> latestTracking() const override {
+        return tracking_ ? tracking_->latest() : nullptr;
+    }
+
+    Subscription onGestureEvent(std::function<void(const gesture::GestureEvent&)> callback) override {
+        return gestureSubs_.add(std::move(callback));
+    }
+
     // ---- Disappearance (M3) ----
     void requestDisappear() override { log::debug("engine: disappearance arrives with the compositor (M3)"); }
     void requestReappear() override {}
@@ -346,6 +355,7 @@ private:
         if (events.empty()) return;
         for (const auto& e : events) {
             if (e.phase == gesture::GesturePhase::Hold) continue;
+            gestureSubs_.invoke(e);
             log::info("gesture: {} {}{} ({:.2f})", e.gesture.value, e.phase == gesture::GesturePhase::Begin ? "begin" : "end",
                       e.hand ? (*e.hand == tracking::Handedness::Left ? ", left hand" : ", right hand") : "",
                       e.confidence);
@@ -608,6 +618,7 @@ private:
     vfx::EffectRegistry                   registry_;  // read-only after construction
     detail::CallbackList<EngineStatus>    statusSubs_;
     detail::CallbackList<vfx::LayerStack> layerSubs_;
+    detail::CallbackList<gesture::GestureEvent> gestureSubs_;
 };
 
 }  // namespace

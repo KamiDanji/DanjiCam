@@ -38,6 +38,12 @@ danji_add_test(danji_capture_hardware_tests hardware
     SOURCES hardware/capture/mf_camera_test.cpp
     LINK danji::capture)
 
+# The real engine with tracking on the hardware GPU (synthetic camera only).
+danji_add_test(danji_app_hardware_tests hardware
+    SOURCES hardware/app/engine_tracking_test.cpp
+    LINK danji::app)
+danji_deploy_tracking_runtime(danji_app_hardware_tests)
+
 danji_add_test(danji_output_hardware_tests hardware
     SOURCES hardware/output/camera_to_preview_test.cpp
     LINK danji::capture danji::output)
