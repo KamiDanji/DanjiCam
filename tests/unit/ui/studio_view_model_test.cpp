@@ -338,6 +338,9 @@ TEST(StudioViewModelTest, TrackingDebugOverlayIngestsTrackingResultSnapshot) {
     face.landmarks.push_back(tracking::Landmark{.x = 0.35f, .y = 0.30f, .z = 0.f, .confidence = 0.95f});
     face.landmarks.push_back(tracking::Landmark{.x = 0.65f, .y = 0.50f, .z = 0.f, .confidence = 0.95f});
     face.roll = 0.1745329f;  // ~10 deg
+    face.expressions[static_cast<std::size_t>(tracking::Expression::MouthSmileLeft)]  = 0.8f;
+    face.expressions[static_cast<std::size_t>(tracking::Expression::MouthSmileRight)] = 0.6f;
+    face.expressions[static_cast<std::size_t>(tracking::Expression::JawOpen)]         = 0.4f;
     sub.face  = std::move(face);
 
     tracking::Hand rHand{};
@@ -359,6 +362,9 @@ TEST(StudioViewModelTest, TrackingDebugOverlayIngestsTrackingResultSnapshot) {
     EXPECT_TRUE(faceOut.value(QStringLiteral("tracked")).toBool());
     EXPECT_NEAR(faceOut.value(QStringLiteral("x")).toDouble(), 0.50, 1e-3);
     EXPECT_NEAR(faceOut.value(QStringLiteral("rollDeg")).toDouble(), 10.0, 0.2);
+    const QVariantMap exprOut = faceOut.value(QStringLiteral("expressions")).toMap();
+    EXPECT_NEAR(exprOut.value(QStringLiteral("smile")).toDouble(), 0.70, 1e-3);
+    EXPECT_NEAR(exprOut.value(QStringLiteral("jaw")).toDouble(), 0.40, 1e-3);
 
     const QVariantMap rHandOut = snap.value(QStringLiteral("rightHand")).toMap();
     EXPECT_TRUE(rHandOut.value(QStringLiteral("tracked")).toBool());

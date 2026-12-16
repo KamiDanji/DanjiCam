@@ -28,11 +28,40 @@ Rectangle {
         anchors.margins: 16
         spacing: 12
 
-        Text {
-            text: qsTr("Gesture Mappings (FR-10, FR-12)")
-            color: Theme.textPrimary
-            font.pixelSize: 15
-            font.bold: true
+        Item {
+            width: parent.width
+            height: 24
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Gesture Mappings (FR-10, FR-12)")
+                color: Theme.textPrimary
+                font.pixelSize: 15
+                font.bold: true
+            }
+
+            // Live M2.6 recognized gesture monitor pill
+            Rectangle {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: 22
+                width: liveGestTxt.implicitWidth + 16
+                radius: 4
+                color: root.viewModel.lastGestureLabel.length > 0 ? Theme.accentSoft : Theme.bgCard
+                border.color: root.viewModel.lastGestureLabel.length > 0 ? Theme.accent : Theme.border
+
+                Text {
+                    id: liveGestTxt
+                    anchors.centerIn: parent
+                    text: root.viewModel.lastGestureLabel.length > 0
+                          ? qsTr("Live: %1").arg(root.viewModel.lastGestureLabel)
+                          : qsTr("Live: Listening...")
+                    color: root.viewModel.lastGestureLabel.length > 0 ? Theme.accent : Theme.textMuted
+                    font.pixelSize: 10
+                    font.bold: root.viewModel.lastGestureLabel.length > 0
+                }
+            }
         }
 
         // ADR-0010 safety invariant reminder

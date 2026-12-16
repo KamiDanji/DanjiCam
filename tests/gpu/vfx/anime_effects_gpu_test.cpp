@@ -11,6 +11,22 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <new>
+
+namespace {
+thread_local std::uint64_t tVfxAllocations = 0;
+}  // namespace
+
+// Counting replacements for the danji_vfx_gpu_tests executable only (danji_vfx links
+// statically, so every C++ heap allocation inside IEffect::render() is counted).
+void* operator new(std::size_t size) {
+    ++tVfxAllocations;
+    if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+    throw std::bad_alloc{};
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace danji::vfx {
 namespace {
@@ -538,6 +554,114 @@ TEST(AnimeEffectsGpuTest, NeonAuraFollows256x256R8PersonMatteOnWarp) {
     EXPECT_LT(stats.centroidX, 0.42);
 
     aura->release();
+    EXPECT_EQ(gpuDevice.removedReason(), S_OK);
+}
+
+TEST(AnimeEffectsGpuTest, AllBuiltinEffectsAllocateZeroHeapMemoryInRender) {
+    {  // Verify the counting operator new is active in this binary.
+        const auto before = tVfxAllocations;
+        auto probe = std::make_unique<int>(42);
+        ASSERT_GT(tVfxAllocations, before);
+    }
+
+    auto deviceRes = gpu::GpuDevice::create({.adapter = gpu::AdapterPreference::Warp,
+                                             .debugLayer = false,
+                                             .videoSupport = false});
+    ASSERT_TRUE(deviceRes.has_value()) << deviceRes.error().message;
+    auto& gpuDevice = **deviceRes;
+
+    constexpr Size2D kSize{160, 90};
+    gpu::TexturePool pool(gpuDevice.device(), 3);
+    auto outFrame = pool.acquire(gpu::TextureDesc{.size = kSize, .format = gpu::PixelFormat::RGBA16F},
+                                 FrameId{300}, Clock::now());
+    auto sceneFrame = pool.acquire(gpu::TextureDesc{.size = kSize, .format = gpu::PixelFormat::RGBA16F},
+                                   FrameId{301}, Clock::now());
+    auto segFrame = pool.acquire(gpu::TextureDesc{.size = kSize, .format = gpu::PixelFormat::R8},
+                                 FrameId{302}, Clock::now());
+    ASSERT_TRUE(outFrame.has_value() && sceneFrame.has_value() && segFrame.has_value());
+
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> outRtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneSrv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> segSrv;
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateRenderTargetView((*outFrame)->texture.Get(), nullptr, &outRtv));
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateShaderResourceView((*sceneFrame)->texture.Get(), nullptr, &sceneSrv));
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateShaderResourceView((*segFrame)->texture.Get(), nullptr, &segSrv));
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
+    tracking::TrackingResult tracking{};
+    tracking.sourceSize = kSize;
+    tracking::Subject sub{};
+    tracking::Face    face{};
+    face.landmarks.resize(478);
+    for (auto& lm : face.landmarks) {
+        lm = tracking::Landmark{.x = 0.5f, .y = 0.42f, .z = 0.f, .confidence = 0.95f};
+    }
+    face.landmarks[33]  = tracking::Landmark{.x = 0.43f, .y = 0.40f, .z = 0.f, .confidence = 0.95f};
+    face.landmarks[263] = tracking::Landmark{.x = 0.57f, .y = 0.40f, .z = 0.f, .confidence = 0.95f};
+    face.expressions[static_cast<std::size_t>(tracking::Expression::MouthSmileLeft)]  = 0.6f;
+    face.expressions[static_cast<std::size_t>(tracking::Expression::MouthSmileRight)] = 0.6f;
+    sub.face         = std::move(face);
+    tracking.subject = std::move(sub);
+
+    EffectRegistry registry;
+    registerBuiltinEffects(registry);
+    const auto allDescriptors = registry.descriptors();
+    ASSERT_EQ(allDescriptors.size(), 13U);
+
+    const auto baseTime = Clock::now();
+    for (const auto& desc : allDescriptors) {
+        SCOPED_TRACE(desc.typeId);
+        auto effect = registry.create(desc.typeId);
+        ASSERT_NE(effect, nullptr);
+        ASSERT_TRUE(effect->prepare(gpuDevice.device(), kSize).has_value());
+
+        ParamMap params;
+        for (const auto& spec : desc.parameters) {
+            params.emplace(spec.id, spec.defaultValue);
+        }
+
+        EffectRenderContext ctx{};
+        ctx.context         = deferredCtx.Get();
+        ctx.sceneBelow      = sceneSrv.Get();
+        ctx.cameraSrv       = sceneSrv.Get();
+        ctx.segmentationSrv = segSrv.Get();
+        ctx.target          = outRtv.Get();
+        ctx.targetSize      = kSize;
+        ctx.tracking        = &tracking;
+        ctx.deltaTime       = std::chrono::milliseconds(16);
+        ctx.quality         = QualityTier::High;
+        ctx.anchor          = desc.defaultAnchor;
+        ctx.params          = &params;
+
+        // Warm up 1 frame, then assert strictly 0 C++ heap allocations across 5 steady-state frames.
+        for (std::uint64_t f = 0; f < 6; ++f) {
+            ctx.frameIndex        = f + 1;
+            ctx.outputTime        = baseTime + std::chrono::milliseconds(16 * f);
+            ctx.triggerGeneration = (f == 2) ? 1U : 0U;
+            if (f >= 2) {
+                ctx.timeSinceTrigger = std::chrono::milliseconds(16 * (f - 2));
+            }
+
+            const auto allocsBefore = tVfxAllocations;
+            effect->render(ctx);
+            const auto allocsAfter = tVfxAllocations;
+            if (f >= 1) {
+                EXPECT_EQ(allocsAfter, allocsBefore)
+                    << "ADR-0012 violation: IEffect::render() allocated heap memory on frame " << f;
+            }
+
+            Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+            ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+            gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
+        }
+
+        effect->release();
+    }
     EXPECT_EQ(gpuDevice.removedReason(), S_OK);
 }
 

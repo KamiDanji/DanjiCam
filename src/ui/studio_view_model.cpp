@@ -622,6 +622,23 @@ void StudioViewModel::applyTrackingSnapshot(const tracking::TrackingResult& resu
                 faceMap[QStringLiteral("height")]  = static_cast<double>(std::max(0.16f, maxY - minY));
                 faceMap[QStringLiteral("rollDeg")] =
                     static_cast<double>(sub.face->roll * 57.2957795f);
+
+                auto exprVal = [&sub](tracking::Expression e) -> double {
+                    const auto& opt = sub.face->expressions[static_cast<std::size_t>(e)];
+                    return opt.has_value() ? static_cast<double>(std::clamp(*opt, 0.f, 1.f)) : 0.0;
+                };
+                QVariantMap exprMap;
+                exprMap[QStringLiteral("smile")] =
+                    0.5 * (exprVal(tracking::Expression::MouthSmileLeft) +
+                           exprVal(tracking::Expression::MouthSmileRight));
+                exprMap[QStringLiteral("jaw")] = exprVal(tracking::Expression::JawOpen);
+                exprMap[QStringLiteral("brow")] =
+                    0.5 * (exprVal(tracking::Expression::BrowDownLeft) +
+                           exprVal(tracking::Expression::BrowDownRight));
+                exprMap[QStringLiteral("blink")] =
+                    0.5 * (exprVal(tracking::Expression::EyeBlinkLeft) +
+                           exprVal(tracking::Expression::EyeBlinkRight));
+                faceMap[QStringLiteral("expressions")] = std::move(exprMap);
             }
         }
         if (sub.leftHand) {
