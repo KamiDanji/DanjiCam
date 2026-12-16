@@ -2,8 +2,10 @@ danji_add_subsystem(output
     SOURCES
         output_engine.cpp
         preview_sink.cpp
+        virtual_camera_sink.cpp
     DEPS
         core
         gpu
+        vcam
     LINK
         avrt)

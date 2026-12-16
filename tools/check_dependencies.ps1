@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$engine = @('core', 'gpu', 'capture', 'tracking', 'gesture', 'vfx', 'compositor', 'output')
+$engine = @('core', 'gpu', 'capture', 'tracking', 'gesture', 'vfx', 'compositor', 'output', 'vcam')
 $allowed = @{
     core       = @()
     gpu        = @('core')
@@ -24,7 +24,7 @@ $allowed = @{
     gesture    = @('core', 'gpu', 'tracking')
     vfx        = @('core', 'gpu', 'tracking')
     compositor = @('core', 'gpu', 'tracking', 'vfx')
-    output     = @('core', 'gpu')               # never compositor: Clean path independence (§7.2)
+    output     = @('core', 'gpu', 'vcam')       # never compositor: Clean path independence (§7.2); vcam: transport writer (M4.3)
     vcam       = @('core')                       # transport protocol only
     app        = $engine
     ui         = $engine + @('app')
