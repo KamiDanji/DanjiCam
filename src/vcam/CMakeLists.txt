@@ -5,10 +5,14 @@ danji_add_subsystem(vcam
     SOURCES
         transport_reader.cpp
         transport_writer.cpp
+        virtual_camera.cpp
     DEPS
         core
     LINK
-        advapi32)
+        advapi32
+        mfplat
+        mfsensorgroup
+        ole32)
 
 # danjicam_vcam.dll (M4.2): loaded by the Frame Server (a system service), so it
 # uses the static C runtime (no VC++ redistributable needed there) and compiles the
