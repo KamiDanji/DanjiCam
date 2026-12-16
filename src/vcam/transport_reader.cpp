@@ -10,10 +10,7 @@ namespace danji::vcam {
 
 namespace tp = transport;
 
-namespace {
-
-// Is every row of the copy inside the destination buffer?
-bool fits(const FrameDestination& dst, std::uint32_t rows, std::uint32_t rowBytes) noexcept {
+bool destinationFits(const FrameDestination& dst, std::uint32_t rows, std::uint32_t rowBytes) noexcept {
     if (dst.scanline0 == nullptr || dst.bufferStart == nullptr || rows == 0) return false;
     const std::ptrdiff_t absPitch = dst.pitch < 0 ? -dst.pitch : dst.pitch;
     if (absPitch < static_cast<std::ptrdiff_t>(rowBytes)) return false;
@@ -32,8 +29,6 @@ bool fits(const FrameDestination& dst, std::uint32_t rows, std::uint32_t rowByte
     }
     return highest <= dst.bufferBytes && dst.bufferBytes - highest >= rowBytes;
 }
-
-}  // namespace
 
 TransportReader::~TransportReader() { reset(); }
 
@@ -168,7 +163,7 @@ TransportReader::ReadResult TransportReader::readLatest(const FrameFormat& expec
 
     // From here only validated locals: rows * srcPitch == bytes <= kSlotStride.
     const std::uint32_t rows = static_cast<tp::PixelFormat>(format) == tp::PixelFormat::NV12 ? height * 3 / 2 : height;
-    if (!fits(dst, rows, srcPitch)) return ReadResult::Unavailable;
+    if (!destinationFits(dst, rows, srcPitch)) return ReadResult::Unavailable;
     const std::byte* src = tp::slotData(view_, slotIndex);
     std::byte*       out = dst.scanline0;
     for (std::uint32_t row = 0; row < rows; ++row) {
