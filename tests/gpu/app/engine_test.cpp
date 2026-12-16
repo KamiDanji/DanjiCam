@@ -146,6 +146,15 @@ TEST_F(EngineTest, M1ReportsWhatIsNotAvailableYet) {
     EXPECT_EQ(status.outputFault, OutputFault::None);
 }
 
+TEST_F(EngineTest, TrackingIsOffOnASoftwareAdapter) {
+    EXPECT_TRUE(waitFor([&] { return engine_->status().outputFps > 0.f; }));
+    EXPECT_EQ(engine_->status().tracking.state, tracking::TrackingState::Off);
+    EXPECT_EQ(engine_->latestTracking(), nullptr);
+    EXPECT_EQ(engine_->availableGestures().size(), 9u);
+    auto sub = engine_->onGestureEvent([](const gesture::GestureEvent&) {});
+    EXPECT_TRUE(sub);  // the engine accepts subscriptions even without tracking
+}
+
 TEST_F(EngineTest, PreviewCanBePaused) {
     ASSERT_TRUE(waitFor([&] { return engine_->latestPreviewFrame().has_value(); }));
     engine_->setPreviewEnabled(false);
