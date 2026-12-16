@@ -50,27 +50,38 @@ Item {
                 }
             }
 
-            // Presence state pill (independent of Clean/Processed)
+            // Presence state pill (independent of Clean/Processed; needs plate to disappear per M3.4)
             Rectangle {
+                readonly property bool canTogglePresence: root.viewModel.hasBackgroundPlate || root.viewModel.disappeared
                 height: 22
                 width: presText.implicitWidth + 16
                 radius: 4
-                color: Theme.bgCard
-                border.color: Theme.border
+                color: root.viewModel.disappeared ? Theme.accentSoft : Theme.bgCard
+                border.color: root.viewModel.disappeared ? Theme.accent : Theme.border
+                opacity: canTogglePresence ? 1.0 : 0.65
                 anchors.verticalCenter: parent.verticalCenter
 
                 Text {
                     id: presText
                     anchors.centerIn: parent
-                    text: qsTr("Presence: %1").arg(root.viewModel.presenceStateText)
-                    color: Theme.textSecondary
+                    text: parent.canTogglePresence
+                          ? qsTr("Presence: %1").arg(root.viewModel.presenceStateText)
+                          : qsTr("Disappear (Needs Plate)")
+                    color: root.viewModel.disappeared ? Theme.accent : Theme.textSecondary
                     font.pixelSize: 10
+                    font.bold: root.viewModel.disappeared
                 }
 
                 MouseArea {
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.viewModel.toggleDisappear()
+                    cursorShape: parent.canTogglePresence ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        if (parent.canTogglePresence) {
+                            root.viewModel.toggleDisappear()
+                        } else if (root.viewModel.plateCountdownSeconds === 0) {
+                            root.viewModel.startBackgroundPlateCountdown(3)
+                        }
+                    }
                 }
             }
 
@@ -247,8 +258,8 @@ Item {
                 Rectangle {
                     visible: root.viewModel.plateCountdownSeconds > 0
                     anchors.centerIn: parent
-                    width: 260
-                    height: 112
+                    width: 280
+                    height: root.viewModel.cleanOutput ? 132 : 112
                     radius: Theme.radiusLg
                     color: "#d90e1118"
                     border.color: Theme.warning
@@ -270,6 +281,13 @@ Item {
                             color: "#ffffff"
                             font.pixelSize: 42
                             font.bold: true
+                        }
+                        Text {
+                            visible: root.viewModel.cleanOutput
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Clean active: capture completes once Processed resumes")
+                            color: Theme.textSecondary
+                            font.pixelSize: 9
                         }
                     }
                 }
