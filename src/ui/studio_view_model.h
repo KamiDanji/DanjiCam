@@ -356,6 +356,7 @@ private:
     QVariantMap                             trackingOverlay_;
     QTimer                                  trackingPollTimer_;
     QTimer                                  gestureClearTimer_;
+    Timestamp                               lastTelemetryEmitTime_{};
     std::shared_ptr<const tracking::TrackingResult> lastTrackingPtr_;
     QString                                 lastGestureLabel_;
     std::string                             activeGestureId_;

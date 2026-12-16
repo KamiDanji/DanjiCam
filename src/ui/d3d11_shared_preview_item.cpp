@@ -5,6 +5,7 @@
 #include "studio_view_model.h"
 
 #include <QMetaObject>
+#include <QQuickWindow>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -103,6 +104,8 @@ protected:
             reportActive(ok);
         } else {
             // Request exact color buffer size match on GUI thread for zero-shader CopyResource.
+            // Keep active_ latched across resize/mode-switch transitions so SyntheticPreview
+            // does not flash on screen for 1-2 frames while the new buffer allocates.
             if (item_ != nullptr) {
                 const Size2D sz = consumer_.surfaceSize();
                 QMetaObject::invokeMethod(
@@ -110,14 +113,11 @@ protected:
                     [item = item_, sz] {
                         item->setFixedColorBufferWidth(static_cast<int>(sz.width));
                         item->setFixedColorBufferHeight(static_cast<int>(sz.height));
+                        item->update();
                     },
                     Qt::QueuedConnection);
             }
-            reportActive(false);
         }
-
-        // Keep polling at Qt's vsync cadence while receiving live frames.
-        update();
     }
 
 private:
@@ -144,33 +144,93 @@ D3D11SharedPreviewItem::D3D11SharedPreviewItem(QQuickItem* parent) : QQuickRhiIt
     setColorBufferFormat(TextureFormat::RGBA8);
     setAlphaBlending(false);
 
-    // Lightweight standby probe (100 ms) so the preview lights up immediately once
-    // M1's PreviewSink publishes its first frame or recovers after camera replug.
-    standbyPollTimer_.setInterval(100);
-    connect(&standbyPollTimer_, &QTimer::timeout, this, [this] {
-        if (!active_ && isVisible() && window() != nullptr && viewModel_ != nullptr) {
-            update();
-        }
+    // Drive updates strictly when a NEW engine frame arrives (fence/generation changed)
+    // instead of spinning update() every vsync, avoiding VRR/G-Sync flicker and wasted presents.
+    pollTimer_.setInterval(16);
+    connect(&pollTimer_, &QTimer::timeout, this, &D3D11SharedPreviewItem::onPollTick);
+
+    // Pause preview swapchain presents briefly while the user drags the window rapidly.
+    moveDebounceTimer_.setSingleShot(true);
+    moveDebounceTimer_.setInterval(120);
+    connect(&moveDebounceTimer_, &QTimer::timeout, this, [this] {
+        windowMoving_ = false;
+        syncPolling();
+        onPollTick();
     });
+
     syncPolling();
 }
 
 void D3D11SharedPreviewItem::itemChange(ItemChange change, const ItemChangeData& value) {
     QQuickRhiItem::itemChange(change, value);
+    if (change == ItemSceneChange) {
+        attachWindowMoveHooks();
+    }
     if (change == ItemVisibleHasChanged || change == ItemSceneChange) {
         syncPolling();
-        if (isVisible() && window() != nullptr) {
-            update();
+        if (isVisible() && window() != nullptr && !windowMoving_) {
+            onPollTick();
         }
     }
 }
 
+void D3D11SharedPreviewItem::attachWindowMoveHooks() {
+    QQuickWindow* win = window();
+    if (hookedWindow_ == win) return;
+    if (hookedWindow_ != nullptr) {
+        disconnect(hookedWindow_, nullptr, this, nullptr);
+    }
+    hookedWindow_ = win;
+    if (hookedWindow_ != nullptr) {
+        connect(hookedWindow_, &QQuickWindow::xChanged, this, &D3D11SharedPreviewItem::onWindowMoved);
+        connect(hookedWindow_, &QQuickWindow::yChanged, this, &D3D11SharedPreviewItem::onWindowMoved);
+    }
+}
+
+void D3D11SharedPreviewItem::onWindowMoved() {
+    windowMoving_ = true;
+    if (pollTimer_.isActive()) {
+        pollTimer_.stop();
+    }
+    moveDebounceTimer_.start();
+}
+
 void D3D11SharedPreviewItem::syncPolling() {
-    const bool shouldPoll = !active_ && isVisible() && window() != nullptr;
-    if (shouldPoll && !standbyPollTimer_.isActive()) {
-        standbyPollTimer_.start();
-    } else if (!shouldPoll && standbyPollTimer_.isActive()) {
-        standbyPollTimer_.stop();
+    const bool shouldPoll = isVisible() && window() != nullptr && viewModel_ != nullptr && !windowMoving_;
+    if (shouldPoll) {
+        const int targetInterval = active_ ? 16 : 100;
+        if (pollTimer_.interval() != targetInterval) {
+            pollTimer_.setInterval(targetInterval);
+        }
+        if (!pollTimer_.isActive()) {
+            pollTimer_.start();
+        }
+    } else if (pollTimer_.isActive()) {
+        pollTimer_.stop();
+    }
+}
+
+void D3D11SharedPreviewItem::onPollTick() {
+    if (!isVisible() || window() == nullptr || viewModel_ == nullptr || windowMoving_) {
+        return;
+    }
+    auto* ctrl = engineController();
+    if (ctrl == nullptr) return;
+
+    const auto latest = ctrl->latestPreviewFrame();
+    if (!latest.has_value()) {
+        if (active_) {
+            lastScheduledFence_ = 0;
+            lastScheduledGen_   = 0;
+            setActiveState(false);
+        }
+        return;
+    }
+
+    if (latest->fenceValue != lastScheduledFence_ || latest->generation != lastScheduledGen_) {
+        lastScheduledFence_ = latest->fenceValue;
+        lastScheduledGen_   = latest->generation;
+        update();
     }
 }
 
@@ -186,10 +246,15 @@ void D3D11SharedPreviewItem::setViewModel(QObject* vm) {
     }
     viewModel_ = typed;
     if (viewModel_ != nullptr) {
-        connect(viewModel_, &StudioViewModel::statusChanged, this, [this] { update(); });
+        connect(viewModel_, &StudioViewModel::statusChanged, this, [this] {
+            if (isVisible() && window() != nullptr && !windowMoving_) {
+                onPollTick();
+            }
+        });
     }
+    syncPolling();
     emit viewModelChanged();
-    update();
+    onPollTick();
 }
 
 app::EngineController* D3D11SharedPreviewItem::engineController() const noexcept {
