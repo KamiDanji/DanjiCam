@@ -141,6 +141,13 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   (hand landmarks only) that `tests/unit/gesture/fixture_test.cpp` replays. The first run found
   pose jitter from unsmoothed crop placement: fixed by smoothing the alignment points as MediaPipe
   does (still-image jitter 3.1 → 0.19 px).
+- **M2 exit checks (2026-12-16).** `tests/hardware/tracking/tracking_steady_state_test.cpp` runs
+  the output engine at 1080p60 with tracking fed by a 60 fps camera showing a person, on both
+  providers. Over 240 output frames: no heap allocation and no texture creation on the output
+  thread, 0 late ticks, 60.0 fps; tracking at 30.0 Hz. Capture-to-result p95 was 45.6 ms, close to
+  the 50 ms target, because a finished result waited for the next tick. `OutputEngine::wake()` now
+  lets tracking publish at once: p95 38.3 ms on TensorRT-RTX and 41.6 ms on DirectML; the app's
+  mean latency fell from about 30 ms to 18 ms.
 - **Next: M2.7**, the owner's Brio clips, then ADR-0007 and the FR-09 thresholds.
 
 ## Exit criteria

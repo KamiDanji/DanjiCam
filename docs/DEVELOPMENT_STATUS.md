@@ -12,8 +12,8 @@ _Last updated: 2026-12-16_
 | M2.3b Segmentation matte | Done (PR #41). GPU-resident logits (double-buffered, output fence) to an R8 matte; MediaPipe IoU 0.99/0.95 |
 | M2.4 Tracking engine | Done (PR #44). Tracking thread fed by the output thread's frame tap; detectors only on loss; 30 Hz, 5–9 ms inference, 30 ms capture-to-result on the RTX 4070 |
 | M2.5 Gestures | Done (PR #46). 6 static gestures with hold/hysteresis, wave and swipes, mapper with cooldowns, actions applied by the engine |
-| M2.6 Tracking in the Studio | Engine side done (PR #49): `latestTracking()`, `onGestureEvent()`. UI wiring: Antigravity (#47) |
-| M2.7 P6 on Brio clips | Tools ready (in review): clip evaluation, MediaPipe comparison, gesture fixtures; pose crop smoothing. Waiting for the owner's clips |
+| M2.6 Tracking in the Studio | Done. Engine side PR #49; UI wiring by Antigravity in PR #50 (reviewed, #47 closed) |
+| M2.7 P6 on Brio clips | Tools ready (in review): clip evaluation, MediaPipe comparison, gesture fixtures; pose crop smoothing. Waiting for the owner's clips. Exit checks (in review): no allocations or late ticks with tracking on; latency p95 38 ms after `OutputEngine::wake()` |
 
 | Item | Status |
 |---|---|

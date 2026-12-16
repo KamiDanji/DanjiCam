@@ -6,7 +6,7 @@
   - `submit(clean)` runs **on the output thread only**, once per tick, with the newest Clean frame (null while the camera is unavailable). It is the output engine's frame tap. It uses the immediate context, which the output thread owns (ADR-0012), and never waits for inference. When the tracking thread is idle, it publishes the finished result (drawing its matte) and prepares the planned model inputs from the frame. When inference is busy, the frame is skipped: latest-wins. Frames are taken at most at `targetRateHz`.
   - `latest()` returns the most recent result and never waits for inference. It contends only on `LatestValue`'s O(1) pointer-copy lock (see core.md). The compositor extrapolates it to output time using `sourceCaptureTime`.
   - `configure()` lets the governor lower the rate and disable parts. It applies from the next run; a disabled part's track is dropped. `inputScale` is not used before M5.
-  - `status()`: `state` (`Off`, `Loading`, `Running`, `Unavailable`), `provider`, `rateHz` (results per second), `latencyMs` (capture of the analysed frame to publication), `inferenceMs` (one run: every model and decoding), `degraded` and `lastError`.
+  - `status()`: `state` (`Off`, `Loading`, `Running`, `Unavailable`), `provider`, `rateHz` (results per second), `latencyMs` (capture of the analysed frame to publication), `latencyP95Ms` (its 95th percentile over the last second), `inferenceMs` (one run: every model and decoding), `degraded` and `lastError`.
 - Creation fails only if the shaders cannot be built. The models load on the tracking thread: from `models` next to the executable, with the TensorRT-RTX runtime cache in `%LOCALAPPDATA%\DanjiCam\trt-cache`. Without a GPU inference provider, or if a model fails to load, the state becomes `Unavailable` and the output is unaffected.
 - `degraded = true` means a partial or throttled result. Effects should fade instead of snapping.
 - The inference runtime (ADR-0006) and models (ADR-0007) live behind this interface. M2 uses model set A (MediaPipe); ADR-0007 is accepted after P6.
@@ -48,3 +48,8 @@ Parity: on MediaPipe's own test images, our cascade matches MediaPipe's landmark
 - hands: 2–6 px median, which is 1–3 model pixels with no bias;
 - blendshapes: within 0.055;
 - matte: IoU 0.99 and 0.95.
+
+## Engine options (M2 exit)
+- `allowTensorRt` (default true): false keeps the engine on DirectML. Tests use it to check both providers; it is also the fallback if TensorRT-RTX misbehaves on a machine.
+- `onRunFinished`: called on the tracking thread when a run finishes. It must not block. The pipeline passes `OutputEngine::wake()`, and the tracking engine must be destroyed before the output engine.
+
