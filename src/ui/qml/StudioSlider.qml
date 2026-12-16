@@ -5,6 +5,7 @@ Item {
     property real minValue: 0.0
     property real maxValue: 1.0
     property real value: 0.5
+    property real defaultValue: NaN
     property real step: 0.0
     property color fillColor: Theme.accent
     signal moved(real newValue)
@@ -59,5 +60,10 @@ Item {
         }
         onPressed: function(mouse) { updateFromX(mouse.x) }
         onPositionChanged: function(mouse) { if (pressed) updateFromX(mouse.x) }
+        onDoubleClicked: {
+            if (!isNaN(root.defaultValue)) {
+                root.moved(Math.max(root.minValue, Math.min(root.maxValue, root.defaultValue)))
+            }
+        }
     }
 }

@@ -291,7 +291,7 @@ Rectangle {
                     }
                     StudioSlider {
                         width: parent.width
-                        minValue: 0.0; maxValue: 1.0; step: 0.01
+                        minValue: 0.0; maxValue: 1.0; step: 0.01; defaultValue: 1.0
                         value: root.viewModel.selectedLayerInfo.opacity !== undefined
                                ? root.viewModel.selectedLayerInfo.opacity : 1.0
                         onMoved: function(v) { root.viewModel.setLayerOpacity(root.viewModel.selectedLayerId, v) }
@@ -384,13 +384,14 @@ Rectangle {
                             }
                         }
 
-                        // Numeric slider (float / int)
+                        // Numeric slider (float / int; double-click resets to default)
                         StudioSlider {
                             visible: modelData.widgetType === "float" || modelData.widgetType === "int"
                             width: parent.width
                             minValue: modelData.min
                             maxValue: modelData.max
                             step: modelData.step
+                            defaultValue: Number(modelData.defaultValue)
                             value: Number(modelData.value)
                             onMoved: function(v) {
                                 root.viewModel.setLayerParam(root.viewModel.selectedLayerId, modelData.id, v)
@@ -405,23 +406,60 @@ Rectangle {
                                 root.viewModel.selectedLayerId, modelData.id, !Boolean(modelData.value))
                         }
 
-                        // Color swatch row
+                        // Color swatch row + custom #RRGGBB hex input
                         Row {
+                            id: colorRow
+                            property string paramId: modelData.id
+                            property string paramHex: String(modelData.value)
                             visible: modelData.widgetType === "color"
                             spacing: 6
+
                             Repeater {
                                 model: root.colorSwatches
                                 delegate: Rectangle {
                                     required property string modelData
                                     width: 22; height: 22; radius: 11
+                                    anchors.verticalCenter: parent.verticalCenter
                                     color: modelData
                                     border.color: "#ffffff"
-                                    border.width: (String(parent.parent.modelData.value).toLowerCase() === modelData) ? 2 : 0
+                                    border.width: (colorRow.paramHex.toLowerCase() === modelData) ? 2 : 0
                                     MouseArea {
                                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                         onClicked: root.viewModel.setLayerParam(
                                             root.viewModel.selectedLayerId,
-                                            parent.parent.modelData.id, modelData)
+                                            colorRow.paramId, modelData)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 76
+                                height: 22
+                                radius: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: Theme.bgInput
+                                border.color: hexInput.activeFocus ? Theme.accent : Theme.border
+
+                                TextInput {
+                                    id: hexInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 10
+                                    font.family: "Consolas"
+                                    maximumLength: 7
+                                    text: colorRow.paramHex
+                                    onEditingFinished: {
+                                        var candidate = text.trim()
+                                        if (/^#[0-9a-fA-F]{6}$/.test(candidate)) {
+                                            root.viewModel.setLayerParam(
+                                                root.viewModel.selectedLayerId,
+                                                colorRow.paramId, candidate)
+                                        } else {
+                                            text = colorRow.paramHex
+                                        }
                                     }
                                 }
                             }

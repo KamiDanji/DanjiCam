@@ -39,6 +39,14 @@ Window {
             }
         }
     }
+    Shortcut {
+        sequence: StandardKey.Find
+        onActivated: {
+            root.viewModel.theaterMode = false
+            root.viewModel.activeNav = "studio"
+            effectLibraryPanel.focusSearch()
+        }
+    }
 
     Column {
         anchors.fill: parent
@@ -91,6 +99,7 @@ Window {
                         }
 
                         EffectLibraryPanel {
+                            id: effectLibraryPanel
                             visible: !root.viewModel.theaterMode
                             width: parent.width
                             height: root.viewModel.activeNav === "effects" ? 260 : 196
