@@ -78,6 +78,15 @@ danji_compile_hlsl(anime_sweatdrop.hlsl    PSMain ps_5_0 kAnimeSweatdropPs    an
 danji_compile_hlsl(anime_anger_vein.hlsl   VSMain vs_5_0 kAnimeAngerVeinVs    anime_anger_vein_vs.h)
 danji_compile_hlsl(anime_anger_vein.hlsl   PSMain ps_5_0 kAnimeAngerVeinPs    anime_anger_vein_ps.h)
 
+danji_compile_hlsl(anime_halo.hlsl         VSMain vs_5_0 kAnimeHaloVs         anime_halo_vs.h)
+danji_compile_hlsl(anime_halo.hlsl         PSMain ps_5_0 kAnimeHaloPs         anime_halo_ps.h)
+
+danji_compile_hlsl(cat_ears.hlsl           VSMain vs_5_0 kCatEarsVs           cat_ears_vs.h)
+danji_compile_hlsl(cat_ears.hlsl           PSMain ps_5_0 kCatEarsPs           cat_ears_ps.h)
+
+danji_compile_hlsl(cyber_visor.hlsl        VSMain vs_5_0 kCyberVisorVs        cyber_visor_vs.h)
+danji_compile_hlsl(cyber_visor.hlsl        PSMain ps_5_0 kCyberVisorPs        cyber_visor_ps.h)
+
 set(VFX_SOURCES
     ${VFX_GENERATED_SHADER_HEADERS}
     asset_store.cpp

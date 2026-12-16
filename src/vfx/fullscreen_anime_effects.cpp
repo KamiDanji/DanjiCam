@@ -5,14 +5,20 @@
 #include "anime_anger_vein_vs.h"
 #include "anime_blush_ps.h"
 #include "anime_blush_vs.h"
+#include "anime_halo_ps.h"
+#include "anime_halo_vs.h"
 #include "anime_rain_ps.h"
 #include "anime_rain_vs.h"
 #include "anime_sweatdrop_ps.h"
 #include "anime_sweatdrop_vs.h"
+#include "cat_ears_ps.h"
+#include "cat_ears_vs.h"
 #include "chromatic_glitch_ps.h"
 #include "chromatic_glitch_vs.h"
 #include "custom_sprite_ps.h"
 #include "custom_sprite_vs.h"
+#include "cyber_visor_ps.h"
+#include "cyber_visor_vs.h"
 #include "magic_circle_ps.h"
 #include "magic_circle_vs.h"
 #include "neon_aura_ps.h"
@@ -147,6 +153,42 @@ struct alignas(16) AngerVeinParamsCb {
     float pad0[2];
 };
 static_assert(sizeof(AngerVeinParamsCb) % 16 == 0);
+
+struct alignas(16) HaloParamsCb {
+    float haloColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float radius;
+    float heightOffset;
+    float glowIntensity;
+    float headRollRad;
+    float pad0[3];
+};
+static_assert(sizeof(HaloParamsCb) % 16 == 0);
+
+struct alignas(16) CatEarsParamsCb {
+    float outerColor[4];
+    float innerColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float earScale;
+    float wiggleBoost;
+    float headRollRad;
+};
+static_assert(sizeof(CatEarsParamsCb) % 16 == 0);
+
+struct alignas(16) CyberVisorParamsCb {
+    float visorColor[4];
+    float anchorPos[2];
+    float targetSize[2];
+    float elapsedTime;
+    float visorWidth;
+    float glowIntensity;
+    float headRollRad;
+};
+static_assert(sizeof(CyberVisorParamsCb) % 16 == 0);
 
 float stepElapsed(float& elapsed, Duration deltaTime) noexcept {
     const float rawDt = std::chrono::duration<float>(deltaTime).count();
@@ -917,5 +959,202 @@ void AnimeAngerVeinEffect::render(const EffectRenderContext& ctx) {
 }
 
 void AnimeAngerVeinEffect::release() noexcept { pass_.release(); }
+
+// ---- AnimeHaloEffect -------------------------------------------------------
+
+EffectDescriptor AnimeHaloEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Halo",
+        .category        = "Accessories",
+        .description     = "Glowing celestial/cyber ring floating above the tracked head.",
+        .defaultBlend    = BlendMode::Add,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = AnimeHaloEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> AnimeHaloEffect::parameters() const {
+    return {
+        ParamSpec{.id = "radius", .displayName = "Halo Width", .group = "Transform",
+                  .defaultValue = 0.16f, .min = 0.06f, .max = 0.35f, .step = 0.01f},
+        ParamSpec{.id = "height_offset", .displayName = "Float Height", .group = "Transform",
+                  .defaultValue = 0.24f, .min = 0.08f, .max = 0.45f, .step = 0.01f},
+        ParamSpec{.id = "glow_intensity", .displayName = "Glow Intensity", .group = "Appearance",
+                  .defaultValue = 1.35f, .min = 0.3f, .max = 2.5f, .step = 0.05f},
+        ParamSpec{.id = "halo_color", .displayName = "Halo Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{1.0f, 0.88f, 0.38f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> AnimeHaloEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kAnimeHaloVs, kAnimeHaloPs, sizeof(HaloParamsCb));
+}
+
+Result<void> AnimeHaloEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void AnimeHaloEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void AnimeHaloEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "halo_color", {1.0f, 0.88f, 0.38f, 1.0f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.48f});
+
+    HaloParamsCb cb{};
+    cb.haloColor[0]  = detail::srgbToLinear(col[0]);
+    cb.haloColor[1]  = detail::srgbToLinear(col[1]);
+    cb.haloColor[2]  = detail::srgbToLinear(col[2]);
+    cb.haloColor[3]  = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.radius        = detail::getFloatParam(ctx.params, "radius", 0.16f) * anchor.scale;
+    cb.heightOffset  = detail::getFloatParam(ctx.params, "height_offset", 0.24f) * anchor.scale;
+    cb.glowIntensity = detail::getFloatParam(ctx.params, "glow_intensity", 1.35f);
+    cb.headRollRad   = anchor.rollRad;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void AnimeHaloEffect::release() noexcept { pass_.release(); }
+
+// ---- CatEarsEffect ---------------------------------------------------------
+
+EffectDescriptor CatEarsEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Cat Ears",
+        .category        = "Accessories",
+        .description     = "Kawaii anime cat ears with smile-reactive wiggle anchored to the head.",
+        .defaultBlend    = BlendMode::Normal,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = CatEarsEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> CatEarsEffect::parameters() const {
+    return {
+        ParamSpec{.id = "ear_scale", .displayName = "Ear Size", .group = "Transform",
+                  .defaultValue = 0.11f, .min = 0.05f, .max = 0.24f, .step = 0.01f},
+        ParamSpec{.id = "outer_color", .displayName = "Fur Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.14f, 0.13f, 0.20f, 1.0f},
+                  .hint = ParamHint::Color},
+        ParamSpec{.id = "inner_color", .displayName = "Inner Ear", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{1.0f, 0.52f, 0.72f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> CatEarsEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kCatEarsVs, kCatEarsPs, sizeof(CatEarsParamsCb));
+}
+
+Result<void> CatEarsEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void CatEarsEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void CatEarsEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto outerCol = detail::getColorParam(ctx.params, "outer_color", {0.14f, 0.13f, 0.20f, 1.0f});
+    const auto innerCol = detail::getColorParam(ctx.params, "inner_color", {1.0f, 0.52f, 0.72f, 1.0f});
+    const auto anchor   = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.48f});
+    const float smile   = 0.5f * (detail::getExpressionValue(ctx.tracking, tracking::Expression::MouthSmileLeft) +
+                                  detail::getExpressionValue(ctx.tracking, tracking::Expression::MouthSmileRight));
+
+    CatEarsParamsCb cb{};
+    cb.outerColor[0] = detail::srgbToLinear(outerCol[0]);
+    cb.outerColor[1] = detail::srgbToLinear(outerCol[1]);
+    cb.outerColor[2] = detail::srgbToLinear(outerCol[2]);
+    cb.outerColor[3] = 1.f;
+    cb.innerColor[0] = detail::srgbToLinear(innerCol[0]);
+    cb.innerColor[1] = detail::srgbToLinear(innerCol[1]);
+    cb.innerColor[2] = detail::srgbToLinear(innerCol[2]);
+    cb.innerColor[3] = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.earScale      = detail::getFloatParam(ctx.params, "ear_scale", 0.11f) * anchor.scale;
+    cb.wiggleBoost   = smile;
+    cb.headRollRad   = anchor.rollRad;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void CatEarsEffect::release() noexcept { pass_.release(); }
+
+// ---- CyberVisorEffect ------------------------------------------------------
+
+EffectDescriptor CyberVisorEffect::descriptor() {
+    return EffectDescriptor{
+        .typeId          = std::string(kTypeId),
+        .displayName     = "Anime Cyber Visor",
+        .category        = "Accessories",
+        .description     = "Futuristic holographic eye visor with scanline sweep anchored to face.",
+        .defaultBlend    = BlendMode::Screen,
+        .defaultAnchor   = Anchor{.kind = AnchorKind::Face, .index = 0},
+        .supportsTrigger = false,
+        .parameters      = CyberVisorEffect().parameters(),
+    };
+}
+
+std::vector<ParamSpec> CyberVisorEffect::parameters() const {
+    return {
+        ParamSpec{.id = "visor_width", .displayName = "Visor Width", .group = "Transform",
+                  .defaultValue = 0.18f, .min = 0.08f, .max = 0.36f, .step = 0.01f},
+        ParamSpec{.id = "glow_intensity", .displayName = "Glow Intensity", .group = "Appearance",
+                  .defaultValue = 1.25f, .min = 0.3f, .max = 2.5f, .step = 0.05f},
+        ParamSpec{.id = "visor_color", .displayName = "Visor Color", .group = "Appearance",
+                  .defaultValue = std::array<float, 4>{0.22f, 0.85f, 1.0f, 1.0f},
+                  .hint = ParamHint::Color},
+    };
+}
+
+Result<void> CyberVisorEffect::prepare(ID3D11Device5& device, Size2D outputSize) {
+    return pass_.prepare(device, outputSize, kCyberVisorVs, kCyberVisorPs, sizeof(CyberVisorParamsCb));
+}
+
+Result<void> CyberVisorEffect::resize(ID3D11Device5& /*device*/, Size2D outputSize) {
+    pass_.outputSize = outputSize;
+    return {};
+}
+
+void CyberVisorEffect::reset() noexcept { pass_.elapsedSeconds = 0.f; }
+
+void CyberVisorEffect::render(const EffectRenderContext& ctx) {
+    const Size2D sz =
+        (ctx.targetSize.width > 0 && ctx.targetSize.height > 0) ? ctx.targetSize : pass_.outputSize;
+    const auto col    = detail::getColorParam(ctx.params, "visor_color", {0.22f, 0.85f, 1.0f, 1.0f});
+    const auto anchor = detail::resolveAnchor(ctx.anchor, ctx.tracking, {0.5f, 0.44f});
+
+    CyberVisorParamsCb cb{};
+    cb.visorColor[0] = detail::srgbToLinear(col[0]);
+    cb.visorColor[1] = detail::srgbToLinear(col[1]);
+    cb.visorColor[2] = detail::srgbToLinear(col[2]);
+    cb.visorColor[3] = 1.f;
+    cb.anchorPos[0]  = anchor.pos[0];
+    cb.anchorPos[1]  = anchor.pos[1];
+    cb.targetSize[0] = static_cast<float>(sz.width);
+    cb.targetSize[1] = static_cast<float>(sz.height);
+    cb.elapsedTime   = stepElapsed(pass_.elapsedSeconds, ctx.deltaTime);
+    cb.visorWidth    = detail::getFloatParam(ctx.params, "visor_width", 0.18f) * anchor.scale;
+    cb.glowIntensity = detail::getFloatParam(ctx.params, "glow_intensity", 1.25f);
+    cb.headRollRad   = anchor.rollRad;
+    pass_.draw(ctx, &cb, sizeof(cb), nullptr);
+}
+
+void CyberVisorEffect::release() noexcept { pass_.release(); }
 
 }  // namespace danji::vfx
