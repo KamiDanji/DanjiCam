@@ -67,4 +67,12 @@ contingency, only if one matters).
   rules: new CLSID, the hardened reader, the offline card, BT.709 tagging, static CRT (system DLLs
   only). In-process tests drive it as the Frame Server does. Registration and the real Frame
   Server run come with M4.3 and M4.5, when the app can feed it.
+- **M4.3–M4.5 (2026-12-16).**
+  - `VirtualCameraSink`: GPU conversion and a polled 3-texture readback, with nothing read back while no one watches.
+  - `vcam::VirtualCamera`, created by the engine.
+  - `EngineStatus::virtualCamera` state and format.
+  - `tools/vcam/register.ps1` and `danji_vcam_tool`.
+  - On WARP: formats, colours, 720p scaling, 30 fps decimation and consumer stop.
+  - On the RTX 4070 with tracking on: 240/240 frames delivered, 0 late ticks, no output-thread allocations.
+  - Next: the owner registers the source, then M4.6 (probe, Discord, soak).
 

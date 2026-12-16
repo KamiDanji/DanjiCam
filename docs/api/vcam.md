@@ -59,3 +59,19 @@ LocalService, session 0). ADR-0005; the design was proven in P3 (`docs/prototype
   `Get-WinEvent -LogName Application -MaxEvents 200 | ? ProviderName -eq DanjiCam`.
 - **Tests:** `tests/unit/vcam/source_test.cpp` loads the DLL in-process through `DllGetClassObject` and drives it as the Frame Server does: media types, offline pacing, live frames, format switch, app exit, stop and shutdown.
 
+## `VirtualCamera` (M4.3, `include/danji/vcam/virtual_camera.h`)
+- **`create({nameSuffix})`:** `MFCreateVirtualCamera` with the software camera source type, System lifetime and current-user access. It sets the app's session attribute (`kSessionAttribute`), then calls `Start`. Fails with `NotFound` when the source is not registered (`registeredSourcePath()` is empty).
+- **Destructor:** shuts down the handle only. The camera stays listed, so clients see the offline card after the app exits.
+- **`remove(clsid)`:** unlists a System-lifetime camera, ours by default.
+- **Threading:** the engine creates it on its control thread (COM MTA).
+
+## Development registration (M4.5)
+- **`tools/vcam/register.ps1`** (elevated):
+  - removes the P3/P4 prototype camera and its registration;
+  - copies `danjicam_vcam.dll` to `C:\ProgramData\DanjiCam\vcam`, stopping the Frame Server first if an older copy is loaded;
+  - runs `regsvr32`.
+  - `-Remove` undoes all of it.
+- **`danji_vcam_tool`:**
+  - `status`: is the source registered, and is the camera listed?
+  - `remove [--clsid]`: unlists a camera.
+  - `probe [--seconds N] [--type I]`: opens "Danji Cam" like any camera app and reports the format, fps, frame intervals and the centre pixel.

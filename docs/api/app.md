@@ -85,3 +85,17 @@ The preview shows the post-router output, which is what the virtual camera emits
 
 ## Planned
 - Custom asset import (`importAsset`, `assets`, `removeAsset`) arrives with the asset library (M5) and will be specified together with Antigravity.
+
+## Virtual camera (M4.3)
+- **`EngineOptions::virtualCamera`** (default true):
+  - the pipeline adds a `VirtualCameraSink` to the output engine;
+  - on its control thread it creates the "Danji Cam" camera (`vcam::VirtualCamera`);
+  - not installed is not an error: the engine runs on.
+  - Tests set it to false.
+- **`EngineStatus`:**
+  - `virtualCamera` (`VirtualCameraState`: `Off`, `NotInstalled`, `Busy`, `Idle`, `Streaming`, `Error`);
+  - `virtualCameraFormat` (for example "NV12 1920x1080 at 60 fps" while streaming);
+  - `lastVirtualCameraError`;
+  - `virtualCameraConnected` equals `virtualCamera == Streaming`.
+- **Shutdown order:** the output engine stops, then is destroyed before the sink. The camera handle is released on the control thread; the camera stays listed.
+

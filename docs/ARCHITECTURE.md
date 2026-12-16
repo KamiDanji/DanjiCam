@@ -70,6 +70,7 @@ core ← gpu ← tracking ← gesture
 core ← gpu ← tracking ← vfx ← compositor
 core ← gpu ← output              (never → compositor: Clean path independence, §7.2)
 core ← vcam ← output             (the virtual camera sink writes the transport, M4.3)
+app  → vcam                      (creates the System-lifetime camera, M4.3)
 app  → all engine libs           ui → app (Qt only here and in apps/)
 vcam → core (transport protocol only), never → gpu/app/ui
 ```
