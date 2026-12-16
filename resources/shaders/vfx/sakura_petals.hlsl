@@ -50,8 +50,10 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     if (resetFlag != 0u) {
         p.lifetime = 0.0;
         p.age = 0.0;
-        gPetalsRW[idx] = p;
-        return;
+        if (burstCount == 0u) {
+            gPetalsRW[idx] = p;
+            return;
+        }
     }
 
     if (p.lifetime > 0.0) {
