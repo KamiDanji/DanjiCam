@@ -1,5 +1,11 @@
 # src/vcam
 
-danjicam_vcam.dll: Media Foundation virtual camera media source + frame transport. Owner: Claude. (ADR-0005, gated on P3/P4)
+Virtual camera (M4, ADR-0005). Owner: Claude.
+
+- `danji_vcam` (static): the frame transport. `transport_writer.cpp` (app side, public header
+  `include/danji/vcam/transport_writer.h`) and `transport_reader.cpp` (source side, private).
+- `danjicam_vcam.dll` (M4.2): the Media Foundation media source, loaded by the Frame Server.
+
+API: `docs/api/vcam.md`.
 
 See docs/ARCHITECTURE.md §4.

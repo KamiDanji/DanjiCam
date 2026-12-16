@@ -61,6 +61,11 @@ danji_add_test(danji_output_gpu_tests gpu
         gpu/output/output_steady_state_test.cpp
     LINK danji::output)
 
+danji_add_test(danji_vcam_tests unit
+    SOURCES unit/vcam/transport_test.cpp
+    LINK danji::vcam)
+target_include_directories(danji_vcam_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/vcam)
+
 find_package(nlohmann_json CONFIG REQUIRED)
 danji_add_test(danji_gesture_tests unit
     SOURCES

@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-16_
 
-## Current milestone: M4, virtual camera (`docs/M4_PLAN.md`, proposed). M2 complete 2026-12-16 (`docs/M2_PLAN.md`); M1 complete 2026-12-16
+## Current milestone: M4, virtual camera (`docs/M4_PLAN.md`, approved 2026-12-16). M2 complete 2026-12-16 (`docs/M2_PLAN.md`); M1 complete 2026-12-16
 
 | M2 step | Status |
 |---|---|
@@ -50,7 +50,7 @@ Windows 11 Pro build 26300 · VS 2022 Professional (MSVC 14.44.35207) · bundled
 | M1 | Camera capture and preview | **Done** 2026-12-16. PRs #24–#29 and #32. The Studio shows the live Brio at 1080p60 and 4K30; output 60.0 fps with 0 late ticks; replug recovery and steady-state zero allocations verified |
 | M2 | Tracking integration | **Done** 2026-12-16. PRs #37–#53. Face, pose, hands, expressions and segmentation at 30 Hz on the GPU, gestures driving actions, p95 latency 38 ms, output unaffected |
 | M3 | VFX integration | Not started (Antigravity) |
-| M4 | Virtual camera output | Planning (`docs/M4_PLAN.md`). P3 and P4 passed; ADR-0005 accepted |
+| M4 | Virtual camera output | **In progress.** Plan approved 2026-12-16. M4.1 transport in review |
 | M5 | Studio UI | Not started (Antigravity) |
 | M6 | Optimize and release | Not started (needs P8) |
 
