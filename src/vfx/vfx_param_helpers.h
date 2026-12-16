@@ -71,16 +71,35 @@ namespace danji::vfx::detail {
 
 struct ResolvedAnchor {
     std::array<float, 2> pos{0.5f, 0.5f};
-    float                scale   = 1.f;
-    float                rollRad = 0.f;
-    bool                 tracked = false;
+    float                scale    = 1.f;
+    float                rollRad  = 0.f;
+    bool                 tracked  = false;
+    bool                 degraded = false;
 };
+
+[[nodiscard]] inline float getExpressionValue(const tracking::TrackingResult* tracking,
+                                              tracking::Expression expr) noexcept {
+    if (tracking == nullptr || !tracking->subject.has_value() ||
+        !tracking->subject->face.has_value()) {
+        return 0.f;
+    }
+    const auto idx = static_cast<std::size_t>(expr);
+    if (idx >= tracking->subject->face->expressions.size()) {
+        return 0.f;
+    }
+    const auto& opt = tracking->subject->face->expressions[idx];
+    return (opt.has_value() && std::isfinite(*opt)) ? std::clamp(*opt, 0.f, 1.f) : 0.f;
+}
 
 [[nodiscard]] inline ResolvedAnchor resolveAnchor(
     const Anchor& anchor, const tracking::TrackingResult* tracking,
     std::array<float, 2> defaultPos = {0.5f, 0.5f}) noexcept {
-    ResolvedAnchor out{.pos = defaultPos, .scale = 1.f, .rollRad = 0.f, .tracked = false};
-    if (tracking == nullptr || !tracking->subject.has_value()) {
+    ResolvedAnchor out{.pos = defaultPos, .scale = 1.f, .rollRad = 0.f, .tracked = false, .degraded = false};
+    if (tracking == nullptr) {
+        return out;
+    }
+    out.degraded = tracking->degraded;
+    if (!tracking->subject.has_value()) {
         return out;
     }
     const auto& subject = *tracking->subject;
@@ -115,10 +134,18 @@ struct ResolvedAnchor {
                         out.pos = {sumX / static_cast<float>(validCount),
                                    sumY / static_cast<float>(validCount)};
                     }
-                    const float faceWidth = maxX - minX;
-                    if (validCount >= 4 && faceWidth > 0.02f) {
-                        // Reference normalized face width ~0.24 at typical webcam framing.
-                        out.scale = std::clamp(faceWidth / 0.24f, 0.45f, 2.2f);
+                    // M2.3 convention (docs/api/tracking.md): 33 and 263 are outer eye corners.
+                    if (lms.size() >= 468 && validLandmark(lms[33]) && validLandmark(lms[263])) {
+                        const float eyeDist = std::hypot(lms[263].x - lms[33].x,
+                                                         lms[263].y - lms[33].y);
+                        if (eyeDist > 0.015f) {
+                            out.scale = std::clamp(eyeDist / 0.14f, 0.45f, 2.2f);
+                        }
+                    } else {
+                        const float faceWidth = maxX - minX;
+                        if (validCount >= 4 && faceWidth > 0.02f) {
+                            out.scale = std::clamp(faceWidth / 0.24f, 0.45f, 2.2f);
+                        }
                     }
                     out.rollRad = std::isfinite(subject.face->roll) ? subject.face->roll : 0.f;
                     out.tracked = true;

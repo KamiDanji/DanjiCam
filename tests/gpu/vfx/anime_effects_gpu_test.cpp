@@ -453,5 +453,93 @@ TEST(AnimeEffectsGpuTest, SteadyStateMultiLayerStackStressAndResizeOnWarp) {
     EXPECT_EQ(gpuDevice.removedReason(), S_OK);
 }
 
+TEST(AnimeEffectsGpuTest, NeonAuraFollows256x256R8PersonMatteOnWarp) {
+    auto deviceRes = gpu::GpuDevice::create({.adapter = gpu::AdapterPreference::Warp,
+                                             .debugLayer = false,
+                                             .videoSupport = false});
+    ASSERT_TRUE(deviceRes.has_value()) << deviceRes.error().message;
+    auto& gpuDevice = **deviceRes;
+
+    constexpr Size2D kOutSize{160, 90};
+    constexpr UINT   kMatteW = 256;
+    constexpr UINT   kMatteH = 256;
+
+    // Build an M2.3b-conforming 256x256 R8_UNORM matte (1 = person on left side, 0 = background).
+    std::vector<std::uint8_t> mattePixels(kMatteW * kMatteH, 0U);
+    for (UINT y = 0; y < kMatteH; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(kMatteH);
+        for (UINT x = 0; x < kMatteW; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(kMatteW);
+            const float dx = u - 0.28f;
+            const float dy = v - 0.50f;
+            if (dx * dx + dy * dy <= 0.14f * 0.14f) {
+                mattePixels[y * kMatteW + x] = 255U;
+            }
+        }
+    }
+
+    D3D11_TEXTURE2D_DESC matteDesc{};
+    matteDesc.Width            = kMatteW;
+    matteDesc.Height           = kMatteH;
+    matteDesc.MipLevels        = 1;
+    matteDesc.ArraySize        = 1;
+    matteDesc.Format           = DXGI_FORMAT_R8_UNORM;
+    matteDesc.SampleDesc.Count = 1;
+    matteDesc.Usage            = D3D11_USAGE_IMMUTABLE;
+    matteDesc.BindFlags        = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA initData{.pSysMem = mattePixels.data(), .SysMemPitch = kMatteW};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> matteTex;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matteSrv;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateTexture2D(&matteDesc, &initData, &matteTex));
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateShaderResourceView(matteTex.Get(), nullptr, &matteSrv));
+
+    gpu::TexturePool pool(gpuDevice.device(), 2);
+    auto outFrame = pool.acquire(gpu::TextureDesc{.size = kOutSize, .format = gpu::PixelFormat::RGBA16F},
+                                 FrameId{200}, Clock::now());
+    ASSERT_TRUE(outFrame.has_value());
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> outRtv;
+    ASSERT_HRESULT_SUCCEEDED(
+        gpuDevice.device().CreateRenderTargetView((*outFrame)->texture.Get(), nullptr, &outRtv));
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> deferredCtx;
+    ASSERT_HRESULT_SUCCEEDED(gpuDevice.device().CreateDeferredContext3(0, &deferredCtx));
+
+    EffectRegistry registry;
+    registerBuiltinEffects(registry);
+    auto aura = registry.create("danji.neon_aura");
+    ASSERT_NE(aura, nullptr);
+    ASSERT_TRUE(aura->prepare(gpuDevice.device(), kOutSize).has_value());
+
+    const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
+    deferredCtx->ClearRenderTargetView(outRtv.Get(), clearColor);
+
+    EffectRenderContext ctx{};
+    ctx.context         = deferredCtx.Get();
+    ctx.segmentationSrv = matteSrv.Get();
+    ctx.target          = outRtv.Get();
+    ctx.targetSize      = kOutSize;
+    ctx.outputTime      = Clock::now();
+    ctx.deltaTime       = std::chrono::milliseconds(16);
+    ctx.frameIndex      = 1;
+    ctx.quality         = QualityTier::High;
+    ctx.anchor          = Anchor{.kind = AnchorKind::Silhouette, .index = 0};
+    aura->render(ctx);
+
+    Microsoft::WRL::ComPtr<ID3D11CommandList> cmdList;
+    ASSERT_HRESULT_SUCCEEDED(deferredCtx->FinishCommandList(FALSE, &cmdList));
+    gpuDevice.immediateContext().ExecuteCommandList(cmdList.Get(), FALSE);
+
+    const PixelStats stats = inspectRgba16fTarget(
+        gpuDevice.device(), gpuDevice.immediateContext(), *(*outFrame)->texture.Get(), kOutSize);
+    EXPECT_EQ(stats.nonFiniteCount, 0U);
+    EXPECT_GT(stats.visiblePixels, 0U);
+    // Aura rim must track the left-side matte silhouette (around u = 0.28).
+    EXPECT_LT(stats.centroidX, 0.42);
+
+    aura->release();
+    EXPECT_EQ(gpuDevice.removedReason(), S_OK);
+}
+
 }  // namespace
 }  // namespace danji::vfx
