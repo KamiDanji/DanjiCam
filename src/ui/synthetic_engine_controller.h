@@ -69,6 +69,8 @@ public:
     // ---- Prototype / test helpers ----
     void updateTelemetry(float fps, float gpuFrameMs);
     void setVirtualCameraConnected(bool connected);
+    void simulateVirtualCameraState(app::VirtualCameraState state, std::string format = {},
+                                    std::string error = {});
     void simulateOutputFault(app::OutputFault fault, std::string message);
     void simulateTrackingStatus(const tracking::TrackingStatus& tracking);
     void simulateTrackingResult(std::shared_ptr<const tracking::TrackingResult> result);

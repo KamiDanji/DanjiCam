@@ -556,5 +556,41 @@ TEST(StudioViewModelTest, GestureMappingsAndCustomAssetsPersistAcrossReload) {
     }
 }
 
+TEST(StudioViewModelTest, SurfacesM4VirtualCameraStatesAndHints) {
+    ScopedTempPath store("danjicam_test_m4_vcam_states.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    // Default synthetic state is Streaming at 1080p60.
+    EXPECT_TRUE(vm.virtualCameraConnected());
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("ok"));
+    EXPECT_TRUE(vm.virtualCameraStatusText().contains(QStringLiteral("1920x1080")));
+
+    controller.simulateVirtualCameraState(app::VirtualCameraState::NotInstalled);
+    EXPECT_FALSE(vm.virtualCameraConnected());
+    EXPECT_EQ(vm.virtualCameraStatusText(), QStringLiteral("Not Installed"));
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("warn"));
+    EXPECT_TRUE(vm.virtualCameraHint().contains(QStringLiteral("register.ps1")));
+
+    controller.simulateVirtualCameraState(app::VirtualCameraState::Idle);
+    EXPECT_FALSE(vm.virtualCameraConnected());
+    EXPECT_EQ(vm.virtualCameraStatusText(), QStringLiteral("Ready"));
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("idle"));
+
+    controller.simulateVirtualCameraState(app::VirtualCameraState::Busy);
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("warn"));
+    EXPECT_TRUE(vm.virtualCameraStatusText().contains(QStringLiteral("Another")));
+
+    controller.simulateVirtualCameraState(app::VirtualCameraState::Error, {}, "MFCreateVirtualCamera failed");
+    EXPECT_EQ(vm.virtualCameraStatusText(), QStringLiteral("Error"));
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("error"));
+    EXPECT_EQ(vm.virtualCameraHint(), QStringLiteral("MFCreateVirtualCamera failed"));
+
+    controller.simulateVirtualCameraState(app::VirtualCameraState::Off);
+    EXPECT_EQ(vm.virtualCameraStatusText(), QStringLiteral("Off"));
+    EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("idle"));
+}
+
 }  // namespace
 }  // namespace danji::ui

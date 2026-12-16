@@ -235,6 +235,48 @@ Rectangle {
                 }
             }
 
+            // Virtual Camera Output status (FR-14 / M4)
+            Rectangle {
+                width: parent.width
+                height: vcamCol.implicitHeight + 24
+                radius: Theme.radiusMd
+                color: Theme.bgCard
+                border.color: root.viewModel.virtualCameraStateLevel === "error" ? Theme.danger
+                              : (root.viewModel.virtualCameraStateLevel === "warn" ? Theme.warning
+                              : (root.viewModel.virtualCameraStateLevel === "ok" ? Theme.cyan : Theme.border))
+
+                Column {
+                    id: vcamCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+
+                    Text {
+                        text: qsTr("Virtual Camera Output (FR-14 / M4)")
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Text {
+                        text: qsTr("Status: %1").arg(root.viewModel.virtualCameraStatusText)
+                        color: root.viewModel.virtualCameraStateLevel === "ok" ? Theme.cyan : Theme.textSecondary
+                        font.pixelSize: 11
+                        font.bold: root.viewModel.virtualCameraStateLevel === "ok"
+                    }
+
+                    Text {
+                        visible: root.viewModel.virtualCameraHint.length > 0
+                        text: root.viewModel.virtualCameraHint
+                        color: root.viewModel.virtualCameraStateLevel === "error" ? Theme.danger
+                               : (root.viewModel.virtualCameraStateLevel === "warn" ? Theme.warning : Theme.textMuted)
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+                }
+            }
+
             // AI Tracking Engine status (FR-09, M2.4)
             Rectangle {
                 width: parent.width
