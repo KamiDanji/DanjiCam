@@ -26,6 +26,9 @@ struct EngineOptions {
     // Body, face, hand and expression tracking and the person matte (M2.4). Off on
     // a software adapter, where inference would be far too slow.
     bool tracking = true;
+    // The "Danji Cam" virtual camera (M4): the sink feeding the transport and the
+    // System-lifetime camera. Off in tests, which must not touch the real camera.
+    bool virtualCamera = true;
     std::chrono::milliseconds statusInterval{250};  // onStatusChanged cadence
     std::chrono::milliseconds busyRetry{3000};      // reopen a camera held by another app
 };

@@ -10,7 +10,9 @@
 #include <danji/core/log.h>
 #include <danji/output/output_engine.h>
 #include <danji/output/preview_sink.h>
+#include <danji/output/virtual_camera_sink.h>
 #include <danji/tracking/tracking_engine.h>
+#include <danji/vcam/virtual_camera.h>
 #include <danji/vfx/registry.h>
 
 #include "callback_list.h"
@@ -23,6 +25,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -89,6 +92,7 @@ public:
         if (output_) output_->stop();  // no submit() to tracking after this
         tracking_.reset();             // before output_: a finishing run calls output_->wake()
         output_.reset();
+        vcamSink_.reset();             // after output_, which pushes to it
         preview_.reset();
         log::info("engine: stopped");
     }
@@ -102,6 +106,18 @@ public:
         if (!engine) return std::unexpected(engine.error());
         output_ = std::move(*engine);
         output_->addSink(*preview_);
+        if (options_.virtualCamera) {
+            auto sink = output::VirtualCameraSink::create(*device_);
+            if (sink) {
+                vcamSink_ = std::move(*sink);
+                output_->addSink(*vcamSink_);
+                vcamState_ = VirtualCameraState::Idle;
+            } else {
+                vcamState_ = sink.error().code == ErrorCode::DeviceBusy ? VirtualCameraState::Busy : VirtualCameraState::Error;
+                vcamError_ = sink.error().message;
+                log::warn("engine: virtual camera output off: {}", sink.error().message);
+            }
+        }
         if (options_.tracking && !device_->adapter().software) {
             auto tracking = tracking::createTrackingEngine(
                 *device_, {.onRunFinished = [out = output_.get()] { out->wake(); }});
@@ -128,6 +144,7 @@ public:
                       watcher.error().message);
         }
         post([this] { openDefaultCamera(); });
+        if (vcamSink_) post([this] { startVirtualCamera(); });
         return {};
     }
 
@@ -341,6 +358,7 @@ private:
             if (statusDirty_) publishStatus();
         }
         closeCamera();
+        virtualCamera_.reset();  // created on this thread; the camera stays listed (System lifetime)
         if (SUCCEEDED(com)) ::CoUninitialize();
     }
 
@@ -546,6 +564,20 @@ private:
         (void)openCameraNow(*selected_);
     }
 
+    // Lists "Danji Cam" for other apps. Not installed is not an error: the engine runs on.
+    void startVirtualCamera() {
+        auto camera = vcam::VirtualCamera::create();
+        if (camera) {
+            virtualCamera_ = std::move(*camera);
+            log::info("engine: virtual camera \"Danji Cam\" ready ({})", detail::utf8(vcam::registeredSourcePath()));
+            return;
+        }
+        std::scoped_lock lock(stateMutex_);
+        vcamState_ = camera.error().code == ErrorCode::NotFound ? VirtualCameraState::NotInstalled : VirtualCameraState::Error;
+        vcamError_ = camera.error().message;
+        log::warn("engine: virtual camera: {}", camera.error().message);
+    }
+
     void publishStatus() {
         statusDirty_ = false;
         const auto stats = output_->stats();
@@ -564,12 +596,30 @@ private:
         s.outputFault     = OutputFault::None;
         s.outputFps       = stats.outputFps;
         s.tracking        = tracking_ ? tracking_->status() : tracking::TrackingStatus{};
+        {
+            std::scoped_lock lock(stateMutex_);
+            s.virtualCamera          = vcamState_;
+            s.lastVirtualCameraError = vcamError_;
+        }
+        if (vcamSink_ && (s.virtualCamera == VirtualCameraState::Idle || s.virtualCamera == VirtualCameraState::Streaming)) {
+            const auto v = vcamSink_->status();
+            s.virtualCamera = v.streaming ? VirtualCameraState::Streaming : VirtualCameraState::Idle;
+            s.virtualCameraFormat =
+                v.streaming ? std::format("{} {}x{} at {} fps", v.request.format == vcam::transport::PixelFormat::NV12 ? "NV12" : "RGB32",
+                                          v.request.width, v.request.height,
+                                          v.request.fpsNumerator / std::max(1u, v.request.fpsDenominator))
+                            : std::string();
+        }
+        s.virtualCameraConnected = s.virtualCamera == VirtualCameraState::Streaming;
         if (const auto now = steady_clock::now(); now >= nextStatsLog_) {
             nextStatsLog_ = now + std::chrono::seconds{10};
             log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}; "
-                      "tracking {:.1f} Hz, {:.1f} ms latency (p95 {:.1f}), {:.1f} ms inference",
+                      "tracking {:.1f} Hz, {:.1f} ms latency (p95 {:.1f}), {:.1f} ms inference; virtual camera {}",
                       statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames,
-                      s.tracking.rateHz, s.tracking.latencyMs, s.tracking.latencyP95Ms, s.tracking.inferenceMs);
+                      s.tracking.rateHz, s.tracking.latencyMs, s.tracking.latencyP95Ms, s.tracking.inferenceMs,
+                      s.virtualCamera == VirtualCameraState::Streaming ? s.virtualCameraFormat
+                      : s.virtualCamera == VirtualCameraState::Idle    ? std::string("idle")
+                                                                       : std::string("off"));
         }
         {
             std::scoped_lock lock(stateMutex_);
@@ -584,6 +634,10 @@ private:
     std::unique_ptr<output::PreviewSink>  preview_;
     std::unique_ptr<output::OutputEngine> output_;
     std::unique_ptr<tracking::ITrackingEngine> tracking_;  // fed by output_'s frame tap
+    std::unique_ptr<output::VirtualCameraSink> vcamSink_;   // fed by output_
+    std::unique_ptr<vcam::VirtualCamera>       virtualCamera_;  // control thread
+    VirtualCameraState                         vcamState_ = VirtualCameraState::Off;  // stateMutex_
+    std::string                                vcamError_;                             // stateMutex_
 
     // Control thread and its queue.
     mutable std::mutex              queueMutex_;

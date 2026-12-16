@@ -29,3 +29,17 @@
 - Implements the live preview contract in `docs/api/app.md`: 3 shared `R8G8B8A8_UNORM_SRGB` slots (NT handles, `DXGI_SHARED_RESOURCE_READ`) and a shared `ID3D11Fence`.
 - Each push renders into the next slot round robin, so a slot is rewritten only after 2 newer frames, then signals the fence with an increasing value. `latest()` returns slot, fence value, generation and the frame info.
 - `setEnabled(false)` stops all its GPU work (FR-17). `surface()` handles are owned by the sink; consumers never close them.
+
+## `VirtualCameraSink` (M4.3, `include/danji/output/virtual_camera_sink.h`)
+An `IVideoSink` that feeds the "Danji Cam" virtual camera through the transport (`docs/api/vcam.md`).
+- **`create(device, {nameSuffix})`:** owns a `TransportWriter`. Fails with `DeviceBusy` when another Danji Cam feeds the camera.
+- **`push`:**
+  - beats the transport heartbeat every tick;
+  - while a consumer is streaming, renders the routed frame into the negotiated format: NV12 BT.709 limited range, or RGB32 sRGB in BGRA, at 1080p or 720p (scaled);
+  - publishes at the consumer's rate (30 fps takes every other 60 Hz frame);
+  - copies into one of 3 staging textures and publishes the newest finished copy on later ticks (`Map` with `DO_NOT_WAIT`), so the output thread never waits for the GPU; typically one tick of delay;
+  - with no consumer, does no GPU work and no readback.
+- **Steady state:** no allocation and no texture creation. Textures are made when the consumer's format changes.
+- **`connected()`:** a consumer is streaming.
+- **`status()`:** the request, the source's counters, frames published, and readbacks skipped because all 3 staging textures were busy.
+- **Measured** (RTX 4070, tracking on, 1080p60 NV12): 240 frames in 240 ticks, 0 late ticks, no allocations on the output thread, about 0.2 ms from publish to the source's copy.

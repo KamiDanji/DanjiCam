@@ -1,11 +1,15 @@
 // M2 exit criteria with tracking on, on the hardware GPU: the output thread (which
 // also feeds tracking and publishes its results) still makes no heap allocations
 // and creates no textures per frame, keeps its 60 Hz clock with no late ticks, and
-// tracking runs at about 30 Hz with capture-to-result p95 <= 50 ms. Runs on
+// tracking runs at about 30 Hz with capture-to-result p95 <= 50 ms. Since M4.3 the
+// virtual camera sink streams 1080p60 NV12 to a simulated source meanwhile. Runs on
 // TensorRT-RTX and DirectML. A person is needed: MediaPipe's portrait test image
 // (not committed; tools/models/README.md, Parity), sent as 1080p NV12 camera frames.
 #include <danji/output/output_engine.h>
+#include <danji/output/virtual_camera_sink.h>
 #include <danji/tracking/tracking_engine.h>
+
+#include "transport_reader.h"
 
 #include <gtest/gtest.h>
 #include <wincodec.h>
@@ -134,6 +138,36 @@ TEST_P(TrackingSteadyState, OutputStaysCleanWhileTracking) {
     ITrackingEngine&     t = **tracking;
     CountingSink sink;
     (*engine)->addSink(sink);
+    // The virtual camera, read by a thread that does what danjicam_vcam.dll does.
+    const std::wstring suffix = L".steady." + std::to_wstring(::GetCurrentProcessId());
+    auto vcamSink = output::VirtualCameraSink::create(**device, {.nameSuffix = suffix});
+    ASSERT_TRUE(vcamSink.has_value()) << vcamSink.error().message;
+    (*engine)->addSink(**vcamSink);
+    vcam::TransportReader reader;
+    DWORD                 session = 0;
+    ::ProcessIdToSessionId(::GetCurrentProcessId(), &session);
+    ASSERT_TRUE(reader.connect(session, suffix));
+    const vcam::FrameFormat vcamFormat{vcam::transport::PixelFormat::NV12, 1920, 1080, 60, 1};
+    reader.announce(vcamFormat, true, vcam::transport::nowUs());
+    std::atomic<bool>     consuming{true};
+    std::atomic<int>      consumed{0};
+    std::thread           consumer([&] {
+        std::vector<std::byte> buffer(1920 * 1080 * 3 / 2);
+        std::uint64_t          last = 0;
+        while (consuming) {
+            if (!reader.waitForFrame(last, 40)) {
+                reader.countRepeated();  // keeps the consumer heartbeat fresh
+                continue;
+            }
+            vcam::TransportReader::Frame f;
+            if (reader.readLatest(vcamFormat, {buffer.data(), 1920, buffer.data(), buffer.size()},
+                                  vcam::transport::nowUs(), &f) == vcam::TransportReader::ReadResult::Ok) {
+                last = f.seq;
+                reader.countDelivered(vcam::transport::nowUs() - f.publishUs);
+                ++consumed;
+            }
+        }
+    });
     (*engine)->setFrameTap([&t](const gpu::GpuFramePtr& clean) { t.submit(clean); });
     ASSERT_TRUE((*engine)->start().has_value());
 
@@ -156,6 +190,8 @@ TEST_P(TrackingSteadyState, OutputStaysCleanWhileTracking) {
     auto stop = [&] {
         feeding = false;
         feeder.join();
+        consuming = false;
+        consumer.join();
         (*engine)->stop();
         tracking->reset();  // before the output engine: a finishing run wakes it
     };
@@ -178,6 +214,7 @@ TEST_P(TrackingSteadyState, OutputStaysCleanWhileTracking) {
     std::this_thread::sleep_for(1500ms);
 
     const auto before = (*engine)->stats();
+    const int  consumedBefore = consumed.load();
     sink.recording = true;
     const auto deadline = std::chrono::steady_clock::now() + 10s;
     while (sink.count.load() < sink.samples.size() && std::chrono::steady_clock::now() < deadline) {
@@ -185,13 +222,18 @@ TEST_P(TrackingSteadyState, OutputStaysCleanWhileTracking) {
     }
     sink.recording = false;
     const auto after = (*engine)->stats();
+    const int  consumedFrames = consumed.load() - consumedBefore;
+    const auto vcamStatus = (*vcamSink)->status();
     const auto s = t.status();
     const auto r = t.latest();
     stop();
 
-    std::printf("%s: tracking %.1f Hz, latency p95 %.1f ms, inference %.2f ms; output %.1f fps, %llu late ticks\n",
+    std::printf("%s: tracking %.1f Hz, latency p95 %.1f ms, inference %.2f ms; output %.1f fps, %llu late ticks; "
+                "virtual camera %d frames in %zu ticks, transport latency mean %.0f us, %llu readbacks busy\n",
                 s.provider.c_str(), s.rateHz, s.latencyP95Ms, s.inferenceMs, after.outputFps,
-                static_cast<unsigned long long>(after.lateTicks - before.lateTicks));
+                static_cast<unsigned long long>(after.lateTicks - before.lateTicks), consumedFrames,
+                sink.samples.size(), vcamStatus.counters.latencyMeanUs,
+                static_cast<unsigned long long>(vcamStatus.readbackBusy));
     ASSERT_EQ(sink.count.load(), sink.samples.size());
     EXPECT_EQ(sink.samples.back() - sink.samples.front(), 0U)
         << "heap allocations on the output thread over " << sink.samples.size() - 1 << " frames";
@@ -200,6 +242,8 @@ TEST_P(TrackingSteadyState, OutputStaysCleanWhileTracking) {
     EXPECT_GT(after.outputFps, 59.f);
     EXPECT_GT(s.rateHz, 27.f);
     EXPECT_LE(s.latencyP95Ms, 50.f);
+    EXPECT_TRUE(vcamStatus.streaming);
+    EXPECT_GE(consumedFrames, static_cast<int>(sink.samples.size()) * 9 / 10);  // ~one per output frame
     ASSERT_TRUE(r && r->subject && r->subject->face);
     EXPECT_FALSE(r->degraded);
     ::CoUninitialize();

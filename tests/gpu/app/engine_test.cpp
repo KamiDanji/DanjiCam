@@ -34,6 +34,7 @@ protected:
         options.previewSize     = {320, 180};
         options.syntheticCamera = true;
         options.realCameras     = false;  // never touch a camera that is plugged in
+        options.virtualCamera   = false;  // nor the real "Danji Cam" virtual camera
         options.statusInterval  = 50ms;
         auto engine = createEngine(std::move(*device), options);
         ASSERT_TRUE(engine.has_value()) << engine.error().message;

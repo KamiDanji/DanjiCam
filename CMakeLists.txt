@@ -39,6 +39,8 @@ if(DANJI_BUILD_APP)
     add_subdirectory(apps/danjicam)
 endif()
 
+add_subdirectory(tools/vcam)                 # virtual camera status/remove/probe (used by register.ps1)
+
 if(DANJI_BUILD_TESTS)
     add_subdirectory(tests)
     add_subdirectory(tools/tracking_probe)   # developer tool: set-A parity against MediaPipe
