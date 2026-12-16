@@ -24,10 +24,14 @@ These are the meanings the decoders guarantee. Consumers (VFX anchors, gestures)
 | `Face::pitch` | Radians. Positive = the nose turns **down**. |
 | `Face::expressions` | From the 52 blendshapes. `Left`/`Right` follow MediaPipe's channel names. `TongueOut` is always `nullopt` in set A. |
 | `Hand::handedness` | The subject's **anatomical** hand. MediaPipe labels hands as if the image were mirrored; the decoder corrects for the unmirrored camera image. |
+| `TrackingResult::segmentation` | R8 matte, 256×256, **stretched over the whole frame**: matte UV = frame UV (no letterbox). 1 = person (hair, skin, clothes, accessories), 0 = background: 1 − P(background) from the 6-class segmenter. Sample it with linear filtering. |
 | `BodyPose::joints` | Indexed by `BodyJoint` (the same 33-point layout as MediaPipe Pose). `Left`/`Right` are the subject's sides. |
+
+The matte stays on the GPU. The segmenter's logits are copied by the provider into one of two shared textures and signalled on an output fence. The output thread waits for that fence on the GPU (`waitForOutputs`) and draws the matte. The two textures alternate. The engine (M2.4) must draw the matte of result N before the input fence of run N + 2 is signalled. Converting a result at the first output tick after it is published, and never rerunning an input, guarantees that.
 
 Parity: on MediaPipe's own test images, our cascade matches MediaPipe's landmarkers as follows (`tools/models/README.md`, Parity):
 - face mesh: 0.8 px median;
 - pose: 1.6 px median on a full-body image;
 - hands: 2–6 px median, which is 1–3 model pixels with no bias;
-- blendshapes: within 0.055.
+- blendshapes: within 0.055;
+- matte: IoU 0.99 and 0.95.
