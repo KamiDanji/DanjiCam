@@ -103,6 +103,12 @@ struct ResolvedAnchor {
         return out;
     }
     const auto& subject = *tracking->subject;
+    // M2.5 TrackingResult::sourceSize gives frame aspect so mixed (x, y) distances stay isotropic.
+    const float yAspect =
+        (tracking->sourceSize.width > 0 && tracking->sourceSize.height > 0)
+            ? (static_cast<float>(tracking->sourceSize.height) /
+               static_cast<float>(tracking->sourceSize.width))
+            : (9.f / 16.f);
     auto validLandmark = [](const tracking::Landmark& lm) noexcept {
         return lm.confidence > 0.2f && std::isfinite(lm.x) && std::isfinite(lm.y);
     };
@@ -136,8 +142,8 @@ struct ResolvedAnchor {
                     }
                     // M2.3 convention (docs/api/tracking.md): 33 and 263 are outer eye corners.
                     if (lms.size() >= 468 && validLandmark(lms[33]) && validLandmark(lms[263])) {
-                        const float eyeDist = std::hypot(lms[263].x - lms[33].x,
-                                                         lms[263].y - lms[33].y);
+                        const float eyeDist = std::hypot(
+                            lms[263].x - lms[33].x, (lms[263].y - lms[33].y) * yAspect);
                         if (eyeDist > 0.015f) {
                             out.scale = std::clamp(eyeDist / 0.14f, 0.45f, 2.2f);
                         }
@@ -182,7 +188,7 @@ struct ResolvedAnchor {
                     out.pos = {std::clamp(chosen->x, 0.f, 1.f), std::clamp(chosen->y, 0.f, 1.f)};
                     if (validLandmark(handOpt->landmarks[0]) && validLandmark(handOpt->landmarks[9])) {
                         const float dx = handOpt->landmarks[9].x - handOpt->landmarks[0].x;
-                        const float dy = handOpt->landmarks[9].y - handOpt->landmarks[0].y;
+                        const float dy = (handOpt->landmarks[9].y - handOpt->landmarks[0].y) * yAspect;
                         const float palmLen = std::hypot(dx, dy);
                         if (palmLen > 0.01f) {
                             out.scale = std::clamp(palmLen / 0.12f, 0.5f, 2.0f);

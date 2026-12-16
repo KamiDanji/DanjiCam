@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -16,6 +17,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace danji::ui {
@@ -104,9 +107,10 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QVariantList availableGestures READ availableGestures CONSTANT)
     Q_PROPERTY(QVariantList gestureMappings READ gestureMappings NOTIFY gestureMappingsChanged)
 
-    // Tracking debug overlay (M2.6 prep, FR-09/FR-10).
+    // Tracking debug overlay (M2.6, FR-09/FR-10).
     Q_PROPERTY(bool showTrackingOverlay READ showTrackingOverlay WRITE setShowTrackingOverlay NOTIFY trackingOverlayChanged)
     Q_PROPERTY(QVariantMap trackingOverlay READ trackingOverlay NOTIFY trackingOverlayChanged)
+    Q_PROPERTY(QString lastGestureLabel READ lastGestureLabel NOTIFY lastGestureChanged)
 
 public:
     StudioViewModel(app::EngineController& controller, QString versionText, QString adapterName,
@@ -195,11 +199,13 @@ public:
     [[nodiscard]] bool         showTrackingOverlay() const { return showTrackingOverlay_; }
     void                       setShowTrackingOverlay(bool show);
     [[nodiscard]] QVariantMap  trackingOverlay() const { return trackingOverlay_; }
+    [[nodiscard]] QString      lastGestureLabel() const { return lastGestureLabel_; }
 
     // C++ access for preview items & M2.6 tracking debug snapshot ingestion.
     [[nodiscard]] app::EngineController& engineController() const noexcept { return controller_; }
     [[nodiscard]] const vfx::LayerStack& currentLayerStack() const noexcept { return layerStack_; }
     void                                 updateTelemetry(double fps, double frameMs);
+    void                                 pollLatestTracking();
     void applyTrackingSnapshot(const tracking::TrackingResult& result,
                                const QString& backend = QStringLiteral("GPU"),
                                double latencyMs = 0.0,
@@ -263,6 +269,7 @@ signals:
     void assetsChanged();
     void gestureMappingsChanged();
     void trackingOverlayChanged();
+    void lastGestureChanged();
     void burstTriggered(const QString& layerId);
 
 private:
@@ -295,6 +302,8 @@ private:
     vfx::Layer                    makeDefaultLayer(std::string_view typeId);
     void                          applyStatus(const app::EngineStatus& status);
     void                          applyLayerStack(const vfx::LayerStack& stack);
+    void                          handleGestureEvent(const gesture::GestureEvent& event);
+    void                          clearLastGestureLabel();
     const vfx::EffectDescriptor*  findDescriptor(std::string_view typeId) const noexcept;
     const vfx::Layer*             findLayer(const QString& layerId) const;
     void                          commitLayerStack(vfx::LayerStack nextStack,
@@ -304,6 +313,7 @@ private:
     app::EngineController& controller_;
     Subscription           statusSub_;
     Subscription           layerStackSub_;
+    Subscription           gestureEventSub_;
 
     QString versionText_;
     QString adapterName_;
@@ -336,6 +346,14 @@ private:
     std::vector<gesture::GestureMapping>    gestureMappings_;
     bool                                    showTrackingOverlay_ = false;
     QVariantMap                             trackingOverlay_;
+    QTimer                                  trackingPollTimer_;
+    QTimer                                  gestureClearTimer_;
+    std::shared_ptr<const tracking::TrackingResult> lastTrackingPtr_;
+    QString                                 lastGestureLabel_;
+    std::string                             activeGestureId_;
+    std::optional<tracking::Handedness>     activeGestureHand_;
+    Timestamp                               lastGestureBeginTime_{};
+    bool                                    gestureLabelDirty_ = false;
 };
 
 }  // namespace danji::ui

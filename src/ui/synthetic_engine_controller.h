@@ -56,6 +56,11 @@ public:
     [[nodiscard]] Result<app::PreviewSurface> previewSurface() const override;
     [[nodiscard]] std::optional<app::PreviewFrame> latestPreviewFrame() const override;
 
+    // ---- Tracking in the Studio (M2.6) ----
+    [[nodiscard]] std::shared_ptr<const tracking::TrackingResult> latestTracking() const override;
+    [[nodiscard]] Subscription onGestureEvent(
+        std::function<void(const gesture::GestureEvent&)> callback) override;
+
     // ---- Status ----
     [[nodiscard]] app::EngineStatus status() const override;
     [[nodiscard]] Subscription onStatusChanged(
@@ -66,6 +71,8 @@ public:
     void setVirtualCameraConnected(bool connected);
     void simulateOutputFault(app::OutputFault fault, std::string message);
     void simulateTrackingStatus(const tracking::TrackingStatus& tracking);
+    void simulateTrackingResult(std::shared_ptr<const tracking::TrackingResult> result);
+    void simulateGestureEvent(const gesture::GestureEvent& event);
     [[nodiscard]] bool previewEnabled() const noexcept;
     [[nodiscard]] std::uint64_t triggerCount() const noexcept;
 
@@ -89,8 +96,10 @@ private:
     std::uint64_t     triggerCount_   = 0;
 
     std::uint64_t nextSubId_ = 1;
-    std::map<std::uint64_t, std::function<void(const app::EngineStatus&)>> statusSubs_;
-    std::map<std::uint64_t, std::function<void(const vfx::LayerStack&)>>   layerSubs_;
+    std::shared_ptr<const tracking::TrackingResult> latestTracking_;
+    std::map<std::uint64_t, std::function<void(const app::EngineStatus&)>>     statusSubs_;
+    std::map<std::uint64_t, std::function<void(const vfx::LayerStack&)>>       layerSubs_;
+    std::map<std::uint64_t, std::function<void(const gesture::GestureEvent&)>> gestureSubs_;
 };
 
 }  // namespace danji::ui

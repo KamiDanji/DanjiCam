@@ -157,10 +157,29 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
                 this, [this, snap] { applyLayerStack(snap); }, Qt::QueuedConnection);
         }
     });
+
+    gestureEventSub_ = controller_.onGestureEvent([this](const gesture::GestureEvent& ev) {
+        if (QThread::currentThread() == this->thread()) {
+            handleGestureEvent(ev);
+        } else {
+            QMetaObject::invokeMethod(
+                this, [this, ev] { handleGestureEvent(ev); }, Qt::QueuedConnection);
+        }
+    });
+
+    trackingPollTimer_.setInterval(33);  // ~30 Hz, active only while showTrackingOverlay_ is true
+    connect(&trackingPollTimer_, &QTimer::timeout, this, &StudioViewModel::pollLatestTracking);
+
+    gestureClearTimer_.setSingleShot(true);
+    gestureClearTimer_.setInterval(1800);
+    connect(&gestureClearTimer_, &QTimer::timeout, this, &StudioViewModel::clearLastGestureLabel);
 }
 
 StudioViewModel::~StudioViewModel() {
     // Cancel engine subscriptions first so no callback runs during QObject teardown.
+    trackingPollTimer_.stop();
+    gestureClearTimer_.stop();
+    gestureEventSub_.reset();
     statusSub_.reset();
     layerStackSub_.reset();
 }
@@ -462,7 +481,95 @@ void StudioViewModel::updateTelemetry(double fps, double frameMs) {
 void StudioViewModel::setShowTrackingOverlay(bool show) {
     if (showTrackingOverlay_ == show) return;
     showTrackingOverlay_ = show;
+    if (showTrackingOverlay_) {
+        pollLatestTracking();
+        trackingPollTimer_.start();
+    } else {
+        trackingPollTimer_.stop();
+        lastTrackingPtr_.reset();
+    }
     emit trackingOverlayChanged();
+}
+
+void StudioViewModel::pollLatestTracking() {
+    if (!showTrackingOverlay_) return;
+
+    auto latest = controller_.latestTracking();
+    if (latest == nullptr) {
+        const bool wasActive = trackingOverlay_.value(QStringLiteral("active")).toBool();
+        if (lastTrackingPtr_ != nullptr || wasActive) {
+            lastTrackingPtr_.reset();
+            QVariantMap inactive;
+            inactive[QStringLiteral("active")]      = false;
+            inactive[QStringLiteral("degraded")]    = status_.tracking.degraded;
+            inactive[QStringLiteral("lastGesture")] = lastGestureLabel_;
+            trackingOverlay_ = std::move(inactive);
+            emit trackingOverlayChanged();
+        }
+        return;
+    }
+
+    if (latest.get() == lastTrackingPtr_.get() && !gestureLabelDirty_) {
+        return;
+    }
+
+    lastTrackingPtr_   = std::move(latest);
+    gestureLabelDirty_ = false;
+    const QString provider = status_.tracking.provider.empty()
+                                 ? QStringLiteral("GPU")
+                                 : QString::fromStdString(status_.tracking.provider);
+    applyTrackingSnapshot(*lastTrackingPtr_, provider,
+                          static_cast<double>(status_.tracking.latencyMs), lastGestureLabel_);
+}
+
+void StudioViewModel::handleGestureEvent(const gesture::GestureEvent& event) {
+    QString display = QString::fromStdString(event.gesture.value);
+    for (const auto& g : availableGestures_) {
+        if (g.id.value == event.gesture.value) {
+            display = QString::fromStdString(g.displayName);
+            break;
+        }
+    }
+    if (event.hand.has_value()) {
+        display += (*event.hand == tracking::Handedness::Left) ? QStringLiteral(" (left)")
+                                                               : QStringLiteral(" (right)");
+    }
+
+    if (event.phase == gesture::GesturePhase::Begin) {
+        activeGestureId_      = event.gesture.value;
+        activeGestureHand_    = event.hand;
+        lastGestureBeginTime_ = Clock::now();
+        lastGestureLabel_     = display;
+        gestureLabelDirty_    = true;
+        gestureClearTimer_.start();
+        emit lastGestureChanged();
+        if (showTrackingOverlay_) {
+            trackingOverlay_[QStringLiteral("lastGesture")] = lastGestureLabel_;
+            emit trackingOverlayChanged();
+        }
+    } else if (event.phase == gesture::GesturePhase::End) {
+        if (event.gesture.value == activeGestureId_ && event.hand == activeGestureHand_) {
+            // Instant gestures (wave, swipe) emit Begin + End in the same update; keep their
+            // toast visible via gestureClearTimer_ instead of clearing in 0 ms.
+            if (Clock::now() - lastGestureBeginTime_ >= std::chrono::milliseconds(350)) {
+                clearLastGestureLabel();
+            }
+        }
+    }
+}
+
+void StudioViewModel::clearLastGestureLabel() {
+    gestureClearTimer_.stop();
+    if (lastGestureLabel_.isEmpty()) return;
+    lastGestureLabel_.clear();
+    activeGestureId_.clear();
+    activeGestureHand_.reset();
+    gestureLabelDirty_ = true;
+    emit lastGestureChanged();
+    if (showTrackingOverlay_) {
+        trackingOverlay_[QStringLiteral("lastGesture")] = QString();
+        emit trackingOverlayChanged();
+    }
 }
 
 void StudioViewModel::applyTrackingSnapshot(const tracking::TrackingResult& result,

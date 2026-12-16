@@ -171,8 +171,11 @@ Item {
             }
 
             Text {
-                visible: Boolean(root.snap && root.snap.lastGesture && root.snap.lastGesture.length > 0)
-                text: qsTr("· Gesture: %1").arg(root.snap ? (root.snap.lastGesture || "") : "")
+                readonly property string activeGesture: (root.snap && root.snap.lastGesture && root.snap.lastGesture.length > 0)
+                                                        ? root.snap.lastGesture
+                                                        : (root.viewModel.lastGestureLabel || "")
+                visible: activeGesture.length > 0
+                text: qsTr("· Gesture: %1").arg(activeGesture)
                 color: Theme.accent
                 font.pixelSize: 10
                 font.bold: true

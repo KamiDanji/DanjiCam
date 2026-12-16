@@ -446,5 +446,63 @@ TEST(StudioViewModelTest, SurfacesM2TrackingStatusAndTelemetry) {
     EXPECT_EQ(vm.trackingLastError(), QStringLiteral("No GPU inference provider"));
 }
 
+TEST(StudioViewModelTest, M26LiveTrackingPollAndGestureEvents) {
+    ScopedTempPath store("danjicam_test_m26_live_tracking.json");
+    SyntheticEngineController controller;
+    {
+        StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                           store.path);
+
+        // With latestTracking() == nullptr, enabling the overlay stays inactive (active == false).
+        vm.setShowTrackingOverlay(true);
+        EXPECT_FALSE(vm.trackingOverlay().value(QStringLiteral("active")).toBool());
+
+        // Publish tracking status + a live TrackingResult and poll.
+        tracking::TrackingStatus st{};
+        st.state     = tracking::TrackingState::Running;
+        st.provider  = "TensorRT-RTX";
+        st.latencyMs = 14.5f;
+        controller.simulateTrackingStatus(st);
+
+        auto res = std::make_shared<tracking::TrackingResult>();
+        res->sourceSize = Size2D{1920, 1080};
+        tracking::Subject sub{};
+        tracking::Face    face{};
+        face.landmarks.push_back(tracking::Landmark{.x = 0.4f, .y = 0.4f, .z = 0.f, .confidence = 0.95f});
+        face.landmarks.push_back(tracking::Landmark{.x = 0.6f, .y = 0.6f, .z = 0.f, .confidence = 0.95f});
+        sub.face     = std::move(face);
+        res->subject = std::move(sub);
+        controller.simulateTrackingResult(res);
+
+        vm.pollLatestTracking();
+        EXPECT_TRUE(vm.trackingOverlay().value(QStringLiteral("active")).toBool());
+        EXPECT_EQ(vm.trackingOverlay().value(QStringLiteral("backend")).toString(),
+                  QStringLiteral("TensorRT-RTX"));
+        EXPECT_NEAR(vm.trackingOverlay().value(QStringLiteral("latencyMs")).toDouble(), 14.5, 1e-2);
+
+        // Gesture Begin event populates formatted label ("Thumbs up (right)").
+        gesture::GestureEvent ev{};
+        ev.gesture    = {"builtin.thumbs_up"};
+        ev.phase      = gesture::GesturePhase::Begin;
+        ev.confidence = 0.92f;
+        ev.hand       = tracking::Handedness::Right;
+        controller.simulateGestureEvent(ev);
+        EXPECT_EQ(vm.lastGestureLabel(), QStringLiteral("Thumbs up (right)"));
+        EXPECT_EQ(vm.trackingOverlay().value(QStringLiteral("lastGesture")).toString(),
+                  QStringLiteral("Thumbs up (right)"));
+
+        // Clearing tracking result returns overlay to inactive.
+        controller.simulateTrackingResult(nullptr);
+        vm.pollLatestTracking();
+        EXPECT_FALSE(vm.trackingOverlay().value(QStringLiteral("active")).toBool());
+    }
+
+    // Firing a gesture event after StudioViewModel destruction must not crash (Subscription cancelled).
+    gesture::GestureEvent afterEv{};
+    afterEv.gesture = {"builtin.wave"};
+    afterEv.phase   = gesture::GesturePhase::Begin;
+    controller.simulateGestureEvent(afterEv);
+}
+
 }  // namespace
 }  // namespace danji::ui
