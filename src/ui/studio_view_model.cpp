@@ -1027,6 +1027,27 @@ void StudioViewModel::seedPresetsAndAssets() {
         .stack       = buildStack({"danji.neon_aura", "danji.speedlines"}),
     });
     presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.kawaii_neko"),
+        .name        = QStringLiteral("Kawaii Neko"),
+        .description = QStringLiteral("Head-tracked anime cat ears, rosy cheek blush, and soft bloom."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.soft_bloom", "danji.anime_blush", "danji.cat_ears"}),
+    });
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.cyber_anime"),
+        .name        = QStringLiteral("Cyber Anime"),
+        .description = QStringLiteral("Holographic eye visor with neon silhouette aura and chromatic glitch."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.neon_aura", "danji.cyber_visor", "danji.chromatic_glitch"}),
+    });
+    presets_.push_back(PresetEntry{
+        .id          = QStringLiteral("builtin.arcane_mage"),
+        .name        = QStringLiteral("Arcane Mage"),
+        .description = QStringLiteral("Floating celestial halo, palm-anchored magic circle, and starlight sparkles."),
+        .builtin     = true,
+        .stack       = buildStack({"danji.anime_halo", "danji.magic_circle", "danji.starlight_sparkle"}),
+    });
+    presets_.push_back(PresetEntry{
         .id          = QStringLiteral("builtin.clean_studio"),
         .name        = QStringLiteral("Clean Studio"),
         .description = QStringLiteral("Empty layer stack for natural camera output."),
