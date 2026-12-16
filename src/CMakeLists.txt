@@ -9,7 +9,7 @@ add_subdirectory(gpu)
 add_subdirectory(output)                        # M1: output thread, Clean path, preview; never -> compositor (§7.2)
 add_subdirectory(capture)                       # M1: Media Foundation (ADR-0004)
 add_subdirectory(tracking)                      # M2: Windows ML inference
-danji_add_subsystem(gesture    DEPS tracking)   # M2
+add_subdirectory(gesture)                       # M2: rule-based gestures and mappings
 add_subdirectory(vfx)                           # Antigravity: GPU VFX & particle system
 danji_add_subsystem(compositor DEPS vfx)        # M3
 danji_add_subsystem(vcam       DEPS core)       # M4; never -> gpu/app/ui

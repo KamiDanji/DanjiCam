@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -34,7 +35,12 @@ struct GestureEvent {
     GesturePhase phase = GesturePhase::Begin;
     float        confidence = 0.f;
     Timestamp    time{};             // source capture time of the triggering frame
+    std::optional<tracking::Handedness> hand;  // the subject's hand that made it (anatomical)
 };
+
+// The built-in catalog (M2.5): open palm, fist, peace, thumbs up, point, pinch
+// (static, with Hold), wave and swipe left/right (instant: Begin and End together).
+[[nodiscard]] std::vector<GestureDescriptor> builtinGestures();
 
 // ---- Actions a mapping can trigger --------------------------------------
 // NOTE: there is intentionally no "emergency output" action (ADR-0010, Q-05).
@@ -64,6 +70,9 @@ public:
     GestureRecognizer& operator=(const GestureRecognizer&) = delete;
 
     // Feed results in capture-time order; returns events detected by this update.
+    // A static gesture begins after it is held steadily (about 150 ms), emits Hold
+    // on every later update while it lasts, and ends shortly after it is released
+    // or the hand is lost. Hysteresis keeps it from flickering at the threshold.
     [[nodiscard]] std::vector<GestureEvent> update(const tracking::TrackingResult& result);
     void reset();
 
@@ -79,8 +88,8 @@ public:
     [[nodiscard]] std::vector<Action> resolve(const std::vector<GestureEvent>& events);
 
 private:
-    std::vector<GestureMapping> mappings_;
-    std::vector<Timestamp>      lastFired_;
+    std::vector<GestureMapping>          mappings_;
+    std::vector<std::optional<Timestamp>> lastFired_;  // per mapping
 };
 
 }  // namespace danji::gesture

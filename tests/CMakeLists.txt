@@ -55,6 +55,11 @@ danji_add_test(danji_output_gpu_tests gpu
         gpu/output/output_steady_state_test.cpp
     LINK danji::output)
 
+danji_add_test(danji_gesture_tests unit
+    SOURCES unit/gesture/gesture_test.cpp
+    LINK danji::gesture)
+target_include_directories(danji_gesture_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/gesture)
+
 danji_add_test(danji_app_tests unit
     SOURCES unit/app/pipeline_logic_test.cpp
     LINK danji::app)
@@ -86,7 +91,7 @@ danji_add_test(danji_tracking_hardware_tests hardware
     SOURCES
         hardware/tracking/inference_gpu_test.cpp
         hardware/tracking/tracking_engine_test.cpp
-    LINK danji::tracking windowscodecs)
+    LINK danji::tracking danji::gesture windowscodecs)
 target_include_directories(danji_tracking_hardware_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/tracking)
 # MediaPipe's test images are not committed (licence); tools/models/README.md, Parity, fetches them here.
 target_compile_definitions(danji_tracking_hardware_tests PRIVATE

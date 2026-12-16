@@ -10,8 +10,9 @@ _Last updated: 2026-12-16_
 | M2.2 Model pipeline | Done (PR #37). `tools/models`; release `models-v1`, fetched pinned by SHA-256 |
 | M2.3a Decoders | Done (PR #40). Detection, ROI rules, face/pose/hand/blendshape decoding, One-Euro smoothing. MediaPipe parity: face 0.8 px, pose 1.6 px median |
 | M2.3b Segmentation matte | Done (PR #41). GPU-resident logits (double-buffered, output fence) to an R8 matte; MediaPipe IoU 0.99/0.95 |
-| M2.4 Tracking engine | Done (in review). Tracking thread fed by the output thread's frame tap; detectors only on loss; 30 Hz, 5–9 ms inference, 30 ms capture-to-result on the RTX 4070 |
-| M2.5–M2.7 | Not started |
+| M2.4 Tracking engine | Done (PR #44). Tracking thread fed by the output thread's frame tap; detectors only on loss; 30 Hz, 5–9 ms inference, 30 ms capture-to-result on the RTX 4070 |
+| M2.5 Gestures | Done (in review). 6 static gestures with hold/hysteresis, wave and swipes, mapper with cooldowns, actions applied by the engine |
+| M2.6–M2.7 | Not started |
 
 | Item | Status |
 |---|---|

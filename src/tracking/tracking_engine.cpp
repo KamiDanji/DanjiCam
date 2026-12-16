@@ -305,6 +305,7 @@ private:
         auto            result = std::make_shared<TrackingResult>();
         result->sourceFrame = job.frame;
         result->sourceCaptureTime = job.captureTime;
+        result->sourceSize = job.size;
         if (job.size != lastSize_) {
             if (lastSize_.width != 0) tracker_.reset();
             lastSize_ = job.size;
@@ -394,14 +395,27 @@ private:
         for (std::size_t i = 0; i < kMaxHands; ++i) {
             if (!hands[i]) handSmoothers_[i].reset();
         }
-        // One hand per side; if both crops report the same side, the more certain wins.
+        // One hand per side. If both crops report the same side, the crop that held
+        // it last run keeps it (so the side does not flip between two hands);
+        // otherwise the more certain one.
+        std::array<int, 2> sideSlot{-1, -1};
         for (std::size_t i = 0; i < kMaxHands; ++i) {
             if (!hands[i]) continue;
-            auto& side = hands[i]->handedness == Handedness::Left ? subject.leftHand : subject.rightHand;
+            const auto        s = static_cast<std::size_t>(hands[i]->handedness);
             const std::size_t other = 1 - i;
-            if (side && hands[other] && handPresence[other] >= handPresence[i]) continue;
-            side = hands[i];
+            if (sideSlot[s] >= 0) {
+                const bool otherHeldIt = sideSlot_[s] == static_cast<int>(other);
+                const bool iHeldIt = sideSlot_[s] == static_cast<int>(i);
+                if (otherHeldIt || (!iHeldIt && handPresence[other] >= handPresence[i])) continue;
+            }
+            sideSlot[s] = static_cast<int>(i);
         }
+        for (std::size_t s = 0; s < 2; ++s) {
+            if (sideSlot[s] < 0) continue;
+            (s == static_cast<std::size_t>(Handedness::Left) ? subject.leftHand : subject.rightHand) =
+                hands[static_cast<std::size_t>(sideSlot[s])];
+        }
+        sideSlot_ = sideSlot;
         if (subject.face || subject.body || subject.leftHand || subject.rightHand) result->subject = std::move(subject);
 
         result->completedTime = Clock::now();
@@ -449,6 +463,7 @@ private:
     PartSmoother                                               faceSmoother_, poseSmoother_;
     std::array<PartSmoother, kMaxHands>                        handSmoothers_;
     Size2D                                                     lastSize_{};
+    std::array<int, 2>                                         sideSlot_{-1, -1};  // crop slot per Handedness last run
     std::uint64_t                                              errors_ = 0;
 
     LatestValue<TrackingResult> latest_;

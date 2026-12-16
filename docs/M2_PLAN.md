@@ -116,7 +116,20 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   - On the RTX 4070 with TensorRT-RTX, all parts on: 30 Hz, 5–9 ms of inference per run, 30 ms from
     capture to publication. Models load in 4.6 s with a warm TensorRT cache (about 20 s cold); the
     output never waits for them.
-- **Next: M2.5**, gestures.
+- **M2.5, gestures (2026-12-16).** `src/gesture`: hand features in 3D (frame-width units),
+  six static gestures with a 150 ms hold, hysteresis (0.6 to begin, 0.35 to hold) and release
+  times, and three instant gestures (wave, swipe left and right, named from the subject's side).
+  `GestureMapper` with per-mapping cooldowns. The pipeline's control thread polls the tracking
+  result every 10 ms and applies mapped actions; layer actions edit the layer stack now, and the
+  compositor actions wait for M3.
+  - Tested with a synthetic 3D hand (every pose, rotation, aspect, timing and motion rule) and on
+    real landmarks: MediaPipe's thumbs-up and two-hands images through the live engine.
+  - The real two-hands image (two right hands) found a bug: the hand shown for a side flipped
+    between the two hands, which read as a swipe and a wave. The engine now keeps a side on the
+    same hand, and the recognizer restarts a hand's motion history on a jump.
+  - `TrackingResult::sourceSize` (additive) gives consumers the frame's aspect.
+  - Recorded fixtures come with the Brio clips of M2.7.
+- **Next: M2.6**, tracking in the Studio.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late

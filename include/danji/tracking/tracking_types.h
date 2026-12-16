@@ -73,6 +73,7 @@ struct TrackingResult {
     FrameId   sourceFrame{};
     Timestamp sourceCaptureTime{};   // capture time of the analysed frame
     Timestamp completedTime{};       // when inference finished (latency = completed - capture)
+    Size2D    sourceSize{};          // the analysed frame, for aspect correction of normalized x and y
     std::optional<Subject> subject;
     // Soft person matte, R8/R16F, GPU-resident; may be lower resolution than the frame.
     gpu::GpuFramePtr segmentation;

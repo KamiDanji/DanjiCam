@@ -16,6 +16,7 @@ A missing or busy camera is not an error. The output shows the "camera unavailab
 `EngineOptions`:
 - `syntheticCamera` lists "Danji Synthetic Camera". The app turns it on in Debug builds, or with `--test-camera`.
 - `realCameras = false` lists only the synthetic camera (tests).
+- Gestures (M2.5): `availableGestures()` returns the built-in catalog. Mappings set with `setGestureMappings` are applied by the engine (`docs/api/gesture.md`, In the engine).
 - `tracking` (default on) builds the tracking engine (M2.4) and feeds it from the output thread. It stays off on a software adapter. `EngineStatus::tracking` reports its state, provider, rate and latency (`docs/api/tracking.md`); `state` is `Off` when there is no tracking engine.
 
 `apps/danjicam` uses the real engine. `--synthetic` keeps the UI's `SyntheticEngineController`.

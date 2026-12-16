@@ -1,6 +1,7 @@
 // The tracking engine end to end on the real GPU: a still image submitted as a
 // stream of Clean frames, as the output thread does. Needs MediaPipe's portrait
 // test image (tools/models/README.md, Parity); skips without it.
+#include <danji/gesture/gesture.h>
 #include <danji/gpu/gpu_device.h>
 #include <danji/tracking/tracking_engine.h>
 
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <thread>
 #include <vector>
 
@@ -193,6 +195,41 @@ TEST_F(TrackingEngineTest, DisabledPartsAreAbsent) {
         const auto x = e.latest();
         return x && x->subject && x->subject->face && x->segmentation;
     }));
+}
+
+// The gesture rules on real landmarks: MediaPipe's hand test images, tracked by
+// the engine and fed to the recognizer for a second.
+TEST_F(TrackingEngineTest, RecognizesGesturesOnRealHands) {
+    auto engine = createTrackingEngine(*device_, {.config = {.faceEnabled = false, .segmentationEnabled = false}});
+    ASSERT_TRUE(engine.has_value());
+    ITrackingEngine& e = **engine;
+    ASSERT_TRUE(feed(e, 180s, [&] { return e.status().state != TrackingState::Loading; }));
+    if (e.status().state == TrackingState::Unavailable) GTEST_SKIP() << e.status().lastError;
+
+    const std::map<std::string, std::multiset<std::string>> expected{
+        {"thumb_up.jpg", {"builtin.thumbs_up"}},
+        // Two right hands (one upside down). Subject holds one hand per side, so one
+        // open palm, and the side must not flip between them (no phantom swipe or wave).
+        {"right_hands.jpg", {"builtin.open_palm"}},
+    };
+    for (const auto& [file, gestures] : expected) {
+        image_ = loadFrame(device_->device(), std::filesystem::path(DANJI_PARITY_IMAGES) / file);
+        ASSERT_NE(image_, nullptr) << file;
+        gesture::GestureRecognizer         rec;
+        std::multiset<std::string>         begun;
+        std::shared_ptr<const TrackingResult> last;
+        feed(e, 1500ms, [&] {
+            const auto r = e.latest();
+            if (r && r != last && r->sourceFrame > (last ? last->sourceFrame : FrameId{})) {
+                last = r;
+                for (const auto& ev : rec.update(*r)) {
+                    if (ev.phase == gesture::GesturePhase::Begin) begun.insert(ev.gesture.value);
+                }
+            }
+            return false;
+        });
+        EXPECT_EQ(begun, gestures) << file;
+    }
 }
 
 }  // namespace
