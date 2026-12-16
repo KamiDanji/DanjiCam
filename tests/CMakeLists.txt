@@ -66,6 +66,14 @@ danji_add_test(danji_vcam_tests unit
     LINK danji::vcam)
 target_include_directories(danji_vcam_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/vcam)
 
+# The media source DLL, loaded in-process (no registration needed).
+danji_add_test(danji_vcam_source_tests unit
+    SOURCES unit/vcam/source_test.cpp
+    LINK danji::vcam mfplat mfuuid ole32)
+add_dependencies(danji_vcam_source_tests danjicam_vcam)
+target_compile_definitions(danji_vcam_source_tests PRIVATE
+    DANJI_VCAM_DLL=L"$<TARGET_FILE:danjicam_vcam>")
+
 find_package(nlohmann_json CONFIG REQUIRED)
 danji_add_test(danji_gesture_tests unit
     SOURCES
