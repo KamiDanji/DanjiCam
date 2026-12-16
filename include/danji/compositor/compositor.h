@@ -3,11 +3,14 @@
 #pragma once
 
 #include <danji/core/types.h>
+#include <danji/gpu/gpu_device.h>
 #include <danji/gpu/gpu_frame.h>
 #include <danji/tracking/tracking_types.h>
 #include <danji/vfx/effect.h>
+#include <danji/vfx/registry.h>
 
 #include <memory>
+#include <string_view>
 
 namespace danji::compositor {
 
@@ -20,6 +23,8 @@ struct CompositorInput {
     std::shared_ptr<const tracking::TrackingResult> tracking;   // may be null
     std::shared_ptr<const vfx::LayerStack>          layers;     // may be null (no effects)
     Timestamp                                       outputTime{};
+    ID3D11DeviceContext3*                           context = nullptr;  // the compose thread's deferred context
+    const vfx::IAssetResolver*                      assets = nullptr;   // may be null
 };
 
 // Threading (ARCHITECTURE §5): compose-thread only, recording into the compose
@@ -40,10 +45,31 @@ public:
     virtual void requestReappear() noexcept = 0;
     [[nodiscard]] virtual PresenceState presence() const noexcept = 0;  // thread-safe
 
+    // Any thread but the compose thread (it compiles shaders: slow). Creates and
+    // prepares effects for the layers of `stack` that have none yet; compose()
+    // adopts them when it first sees a snapshot with those layers. Call it before
+    // handing the snapshot to the compose thread; a layer whose effect was not
+    // prepared is skipped. Calls must not overlap.
+    virtual void prepareLayers(const vfx::LayerStack& stack) = 0;
+
+    // Thread-safe: the layer's effect sees a new trigger on the next compose
+    // (EffectRenderContext::triggerGeneration, timeSinceTrigger).
+    virtual void trigger(std::string_view layerId) = 0;
+
     // Background plate for disappearance: capture now from the current camera frame
     // (user out of frame), or clear.
     virtual Result<void> captureBackgroundPlate(const gpu::GpuFramePtr& camera) = 0;
     virtual void clearBackgroundPlate() = 0;
 };
+
+struct CompositorOptions {
+    Size2D outputSize{1920, 1080};
+};
+
+// The compositor (M3.1). Effects come from `registry`, which must outlive it.
+// Without enabled layers compose() returns the camera frame itself (no GPU work).
+[[nodiscard]] Result<std::unique_ptr<Compositor>> createCompositor(gpu::GpuDevice& device,
+                                                                   const vfx::EffectRegistry& registry,
+                                                                   const CompositorOptions& options = {});
 
 }  // namespace danji::compositor

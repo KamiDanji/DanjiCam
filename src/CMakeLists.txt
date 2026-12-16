@@ -12,7 +12,7 @@ add_subdirectory(capture)                       # M1: Media Foundation (ADR-0004
 add_subdirectory(tracking)                      # M2: Windows ML inference
 add_subdirectory(gesture)                       # M2: rule-based gestures and mappings
 add_subdirectory(vfx)                           # Antigravity: GPU VFX & particle system
-danji_add_subsystem(compositor DEPS vfx)        # M3
+add_subdirectory(compositor)                    # M3: layers and disappearance on the compose thread
 add_subdirectory(app)                           # M1: real EngineController (pipeline)
 
 if(DANJI_BUILD_APP)
