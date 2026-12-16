@@ -389,6 +389,45 @@ void SyntheticEngineController::simulateTrackingStatus(const tracking::TrackingS
     notifyStatus(snap);
 }
 
+std::shared_ptr<const tracking::TrackingResult> SyntheticEngineController::latestTracking() const {
+    std::scoped_lock lk(mutex_);
+    return latestTracking_;
+}
+
+Subscription SyntheticEngineController::onGestureEvent(
+    std::function<void(const gesture::GestureEvent&)> callback) {
+    std::uint64_t id = 0;
+    {
+        std::scoped_lock lk(mutex_);
+        id = nextSubId_++;
+        gestureSubs_.emplace(id, std::move(callback));
+    }
+    return Subscription([this, id] {
+        std::scoped_lock lk(mutex_);
+        gestureSubs_.erase(id);
+    });
+}
+
+void SyntheticEngineController::simulateTrackingResult(
+    std::shared_ptr<const tracking::TrackingResult> result) {
+    std::scoped_lock lk(mutex_);
+    latestTracking_ = std::move(result);
+}
+
+void SyntheticEngineController::simulateGestureEvent(const gesture::GestureEvent& event) {
+    std::vector<std::function<void(const gesture::GestureEvent&)>> callbacks;
+    {
+        std::scoped_lock lk(mutex_);
+        callbacks.reserve(gestureSubs_.size());
+        for (const auto& [_, cb] : gestureSubs_) {
+            callbacks.push_back(cb);
+        }
+    }
+    for (const auto& cb : callbacks) {
+        if (cb) cb(event);
+    }
+}
+
 bool SyntheticEngineController::previewEnabled() const noexcept {
     std::scoped_lock lock(mutex_);
     return previewEnabled_;
