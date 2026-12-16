@@ -287,6 +287,7 @@ private:
         QString name;
         QString format;
         QString dimensions;
+        QString filePath;
         QString previewUrl;
         int     sizeKb  = 0;
         bool    builtin = false;
@@ -301,6 +302,9 @@ private:
     void                          seedPresetsAndAssets();
     void                          loadPersistedPresets();
     void                          persistUserPresets();
+    void                          loadPersistedGesturesAndAssets();
+    void                          persistGestureMappings();
+    void                          persistUserAssets();
     vfx::Layer                    makeDefaultLayer(std::string_view typeId);
     void                          applyStatus(const app::EngineStatus& status);
     void                          applyLayerStack(const vfx::LayerStack& stack);
@@ -340,6 +344,8 @@ private:
     std::uint64_t            nextPresetNum_ = 1;
     std::uint64_t            nextAssetNum_  = 1;
     std::filesystem::path    presetStorePath_;
+    std::filesystem::path    gestureStorePath_;
+    std::filesystem::path    assetStorePath_;
     QString                  presetStatusMessage_;
     std::vector<PresetEntry>                presets_;
     std::vector<AssetEntry>                 assets_;

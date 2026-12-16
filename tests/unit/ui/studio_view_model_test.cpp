@@ -3,6 +3,7 @@
 #include "studio_view_model.h"
 #include "synthetic_engine_controller.h"
 
+#include <QImage>
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -510,6 +511,49 @@ TEST(StudioViewModelTest, M26LiveTrackingPollAndGestureEvents) {
     afterEv.gesture = {"builtin.wave"};
     afterEv.phase   = gesture::GesturePhase::Begin;
     controller.simulateGestureEvent(afterEv);
+}
+
+TEST(StudioViewModelTest, GestureMappingsAndCustomAssetsPersistAcrossReload) {
+    ScopedTempPath store("danjicam_test_persist_ga.json");
+    ScopedTempPath gestureStore("danjicam_test_persist_ga_gestures.json");
+    ScopedTempPath assetStore("danjicam_test_persist_ga_assets.json");
+    ScopedTempPath samplePng("danjicam_test_sticker.png");
+
+    // Create a tiny valid 8x8 PNG for asset import persistence test.
+    QImage img(8, 8, QImage::Format_RGBA8888);
+    img.fill(Qt::magenta);
+    ASSERT_TRUE(img.save(QString::fromStdWString(samplePng.path.wstring()), "PNG"));
+
+    {
+        SyntheticEngineController controller;
+        StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                           store.path);
+        ASSERT_TRUE(vm.addGestureMapping(QStringLiteral("builtin.wave"), QStringLiteral("Begin"),
+                                         QStringLiteral("SwitchPreset"),
+                                         QStringLiteral("builtin.power_up"), 0.88, 900));
+        ASSERT_TRUE(vm.importAssetFromPath(QString::fromStdWString(samplePng.path.wstring())));
+        ASSERT_TRUE(std::filesystem::exists(gestureStore.path));
+        ASSERT_TRUE(std::filesystem::exists(assetStore.path));
+    }
+
+    // Reload into a fresh StudioViewModel and verify persisted gesture mapping & asset survived.
+    {
+        SyntheticEngineController controller;
+        StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                           store.path);
+        const auto maps = vm.gestureMappings();
+        ASSERT_GE(maps.size(), 4);
+        const auto lastMap = maps.last().toMap();
+        EXPECT_EQ(lastMap.value(QStringLiteral("gestureId")).toString(), QStringLiteral("builtin.wave"));
+        EXPECT_EQ(lastMap.value(QStringLiteral("cooldownMs")).toInt(), 900);
+
+        const auto assets = vm.importedAssets();
+        ASSERT_GE(assets.size(), 3);
+        const auto lastAsset = assets.last().toMap();
+        EXPECT_EQ(lastAsset.value(QStringLiteral("name")).toString(),
+                  QStringLiteral("danjicam_test_sticker.png"));
+        EXPECT_FALSE(lastAsset.value(QStringLiteral("previewUrl")).toString().isEmpty());
+    }
 }
 
 }  // namespace

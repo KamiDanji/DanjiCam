@@ -137,7 +137,19 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
         selectedLayerId_ = QString::fromStdString(layerStack_.layers.back().id);
     }
     seedPresetsAndAssets();
+    {
+        const auto parentDir = presetStorePath_.parent_path();
+        const auto stem      = presetStorePath_.stem().string();
+        if (stem == "presets") {
+            gestureStorePath_ = parentDir / "gesture_mappings.json";
+            assetStorePath_   = parentDir / "assets.json";
+        } else {
+            gestureStorePath_ = parentDir / (stem + "_gestures.json");
+            assetStorePath_   = parentDir / (stem + "_assets.json");
+        }
+    }
     loadPersistedPresets();
+    loadPersistedGesturesAndAssets();
 
     // Subscribe to engine callbacks; marshal cross-thread notifications onto the GUI thread.
     statusSub_ = controller_.onStatusChanged([this](const app::EngineStatus& snap) {
@@ -1187,6 +1199,66 @@ void StudioViewModel::persistUserPresets() {
     }
 }
 
+void StudioViewModel::loadPersistedGesturesAndAssets() {
+    if (const auto loadedGestures = loadGestureMappingsFromFile(gestureStorePath_);
+        loadedGestures.has_value() && loadedGestures->has_value()) {
+        gestureMappings_ = std::move(**loadedGestures);
+        controller_.setGestureMappings(gestureMappings_);
+    }
+
+    if (const auto loadedAssets = loadAssetsFromFile(assetStorePath_); loadedAssets.has_value()) {
+        for (const auto& sa : *loadedAssets) {
+            const QFileInfo fi(QString::fromStdString(sa.filePath));
+            if (!fi.exists() || !fi.isFile()) continue;
+
+            QString id = QString::fromStdString(sa.id);
+            if (id.isEmpty()) {
+                id = QStringLiteral("user.asset_%1").arg(nextAssetNum_++);
+            } else if (id.startsWith(QStringLiteral("user.asset_"))) {
+                bool       ok  = false;
+                const auto num = id.mid(11).toULongLong(&ok);
+                if (ok && num >= nextAssetNum_) {
+                    nextAssetNum_ = num + 1;
+                }
+            }
+            const QString ext = fi.suffix().toLower();
+            assets_.push_back(AssetEntry{
+                .id         = id,
+                .name       = sa.name.empty() ? fi.fileName() : QString::fromStdString(sa.name),
+                .format     = sa.format.empty() ? ext.toUpper() : QString::fromStdString(sa.format),
+                .dimensions = QString::fromStdString(sa.dimensions),
+                .filePath   = fi.absoluteFilePath(),
+                .previewUrl = (ext != QStringLiteral("dds"))
+                                  ? QUrl::fromLocalFile(fi.absoluteFilePath()).toString()
+                                  : QString(),
+                .sizeKb     = sa.sizeKb > 0 ? sa.sizeKb
+                                            : std::max(1, static_cast<int>((fi.size() + 1023) / 1024)),
+                .builtin    = false,
+            });
+        }
+    }
+}
+
+void StudioViewModel::persistGestureMappings() {
+    (void)saveGestureMappingsToFile(gestureStorePath_, gestureMappings_);
+}
+
+void StudioViewModel::persistUserAssets() {
+    std::vector<StoredAsset> out;
+    for (const auto& a : assets_) {
+        if (a.builtin) continue;
+        out.push_back(StoredAsset{
+            .id         = a.id.toStdString(),
+            .name       = a.name.toStdString(),
+            .format     = a.format.toStdString(),
+            .dimensions = a.dimensions.toStdString(),
+            .filePath   = a.filePath.toStdString(),
+            .sizeKb     = a.sizeKb,
+        });
+    }
+    (void)saveAssetsToFile(assetStorePath_, out);
+}
+
 void StudioViewModel::applyPreset(const QString& presetId) {
     for (const auto& p : presets_) {
         if (p.id == presetId) {
@@ -1347,12 +1419,14 @@ bool StudioViewModel::importAssetFromPath(const QString& filePath) {
         .name       = fi.fileName(),
         .format     = ext.toUpper(),
         .dimensions = dims,
+        .filePath   = fi.absoluteFilePath(),
         .previewUrl = (ext != QStringLiteral("dds"))
                           ? QUrl::fromLocalFile(fi.absoluteFilePath()).toString()
                           : QString(),
         .sizeKb     = std::max(1, static_cast<int>((fi.size() + 1023) / 1024)),
         .builtin    = false,
     });
+    persistUserAssets();
     emit assetsChanged();
     return true;
 }
@@ -1362,6 +1436,7 @@ void StudioViewModel::removeAsset(const QString& assetId) {
         assets_, [&assetId](const AssetEntry& a) { return a.id == assetId && !a.builtin; });
     if (it == assets_.end()) return;
     assets_.erase(it);
+    persistUserAssets();
     emit assetsChanged();
 }
 
@@ -1525,6 +1600,7 @@ bool StudioViewModel::addGestureMapping(const QString& gestureId, const QString&
         .action        = std::move(action),
     });
     controller_.setGestureMappings(gestureMappings_);
+    persistGestureMappings();
     emit gestureMappingsChanged();
     return true;
 }
@@ -1533,6 +1609,7 @@ void StudioViewModel::removeGestureMapping(int index) {
     if (index < 0 || static_cast<std::size_t>(index) >= gestureMappings_.size()) return;
     gestureMappings_.erase(gestureMappings_.begin() + index);
     controller_.setGestureMappings(gestureMappings_);
+    persistGestureMappings();
     emit gestureMappingsChanged();
 }
 
@@ -1541,6 +1618,7 @@ void StudioViewModel::updateGestureMappingConfidence(int index, double minConfid
     gestureMappings_[static_cast<std::size_t>(index)].minConfidence =
         std::clamp(static_cast<float>(minConfidence), 0.1f, 1.f);
     controller_.setGestureMappings(gestureMappings_);
+    persistGestureMappings();
     emit gestureMappingsChanged();
 }
 
@@ -1549,6 +1627,7 @@ void StudioViewModel::updateGestureMappingCooldown(int index, int cooldownMs) {
     gestureMappings_[static_cast<std::size_t>(index)].cooldown =
         std::chrono::milliseconds(std::clamp(cooldownMs, 0, 10000));
     controller_.setGestureMappings(gestureMappings_);
+    persistGestureMappings();
     emit gestureMappingsChanged();
 }
 

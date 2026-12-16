@@ -344,4 +344,168 @@ Result<StoredPreset> importPresetFromFile(const std::filesystem::path& path) {
         Error{ErrorCode::InvalidArgument, "Preset file does not contain a valid preset."});
 }
 
+Result<std::optional<std::vector<gesture::GestureMapping>>> loadGestureMappingsFromFile(
+    const std::filesystem::path& path) {
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec)) {
+        return std::optional<std::vector<gesture::GestureMapping>>{std::nullopt};
+    }
+
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) {
+        return std::unexpected(Error{ErrorCode::Platform, "Unable to open gesture mappings file."});
+    }
+
+    const json doc = json::parse(ifs, nullptr, /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object() || doc.value("version", 0) != kPresetSchemaVersion) {
+        return std::unexpected(
+            Error{ErrorCode::InvalidArgument, "Gesture mappings JSON is malformed or unsupported."});
+    }
+
+    std::vector<gesture::GestureMapping> out;
+    if (doc.contains("mappings") && doc["mappings"].is_array()) {
+        for (const auto& mj : doc["mappings"]) {
+            if (!mj.is_object() || !mj.contains("gesture") || !mj["gesture"].is_string() ||
+                !mj.contains("actionType") || !mj["actionType"].is_string()) {
+                continue;
+            }
+            gesture::GestureMapping m;
+            m.gesture.value = mj["gesture"].get<std::string>();
+            const std::string ph = mj.value("phase", std::string{"Begin"});
+            if (ph == "Hold") m.phase = gesture::GesturePhase::Hold;
+            else if (ph == "End") m.phase = gesture::GesturePhase::End;
+            else m.phase = gesture::GesturePhase::Begin;
+
+            m.minConfidence = std::clamp(mj.value("minConfidence", 0.75f), 0.1f, 1.0f);
+            m.cooldown = std::chrono::milliseconds(std::clamp(mj.value("cooldownMs", 600), 0, 10000));
+
+            const std::string act    = mj["actionType"].get<std::string>();
+            const std::string target = mj.value("targetId", std::string{});
+            // ADR-0010: only canonical allowed actions are accepted (never EmergencyClean).
+            if (act == "TriggerEffect") {
+                m.action = gesture::TriggerEffect{.layerId = target};
+            } else if (act == "ToggleLayer") {
+                m.action = gesture::ToggleLayer{.layerId = target};
+            } else if (act == "Disappear") {
+                m.action = gesture::Disappear{};
+            } else if (act == "Reappear") {
+                m.action = gesture::Reappear{};
+            } else if (act == "SwitchPreset") {
+                m.action = gesture::SwitchPreset{.presetId = target};
+            } else if (act == "SetLayerParam") {
+                m.action = gesture::SetLayerParam{
+                    .layerId = target,
+                    .param   = mj.value("param", std::string{}),
+                    .value   = mj.value("value", 0.0f),
+                };
+            } else {
+                continue;
+            }
+            out.push_back(std::move(m));
+        }
+    }
+    return std::optional<std::vector<gesture::GestureMapping>>{std::move(out)};
+}
+
+Result<void> saveGestureMappingsToFile(const std::filesystem::path&              path,
+                                       const std::vector<gesture::GestureMapping>& mappings) {
+    if (path.empty()) {
+        return std::unexpected(Error{ErrorCode::InvalidArgument, "Gesture store path is empty."});
+    }
+    json arr = json::array();
+    for (const auto& m : mappings) {
+        std::string ph = "Begin";
+        if (m.phase == gesture::GesturePhase::Hold) ph = "Hold";
+        else if (m.phase == gesture::GesturePhase::End) ph = "End";
+
+        json row{
+            {"gesture", m.gesture.value},
+            {"phase", ph},
+            {"minConfidence", m.minConfidence},
+            {"cooldownMs",
+             static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(m.cooldown).count())},
+        };
+        if (const auto* trig = std::get_if<gesture::TriggerEffect>(&m.action)) {
+            row["actionType"] = "TriggerEffect";
+            row["targetId"]   = trig->layerId;
+        } else if (const auto* tog = std::get_if<gesture::ToggleLayer>(&m.action)) {
+            row["actionType"] = "ToggleLayer";
+            row["targetId"]   = tog->layerId;
+        } else if (std::holds_alternative<gesture::Disappear>(m.action)) {
+            row["actionType"] = "Disappear";
+        } else if (std::holds_alternative<gesture::Reappear>(m.action)) {
+            row["actionType"] = "Reappear";
+        } else if (const auto* sw = std::get_if<gesture::SwitchPreset>(&m.action)) {
+            row["actionType"] = "SwitchPreset";
+            row["targetId"]   = sw->presetId;
+        } else if (const auto* sp = std::get_if<gesture::SetLayerParam>(&m.action)) {
+            row["actionType"] = "SetLayerParam";
+            row["targetId"]   = sp->layerId;
+            row["param"]      = sp->param;
+            row["value"]      = sp->value;
+        }
+        arr.push_back(std::move(row));
+    }
+    const json doc{
+        {"version", kPresetSchemaVersion},
+        {"mappings", std::move(arr)},
+    };
+    return writeJsonAtomically(path, doc);
+}
+
+Result<std::vector<StoredAsset>> loadAssetsFromFile(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec)) {
+        return std::vector<StoredAsset>{};
+    }
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) {
+        return std::unexpected(Error{ErrorCode::Platform, "Unable to open assets store file."});
+    }
+    const json doc = json::parse(ifs, nullptr, /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object() || doc.value("version", 0) != kPresetSchemaVersion) {
+        return std::unexpected(
+            Error{ErrorCode::InvalidArgument, "Assets store JSON is malformed or unsupported."});
+    }
+
+    std::vector<StoredAsset> out;
+    if (doc.contains("assets") && doc["assets"].is_array()) {
+        for (const auto& aj : doc["assets"]) {
+            if (!aj.is_object() || !aj.contains("filePath") || !aj["filePath"].is_string()) continue;
+            StoredAsset a;
+            a.id         = aj.value("id", std::string{});
+            a.name       = aj.value("name", std::string{});
+            a.format     = aj.value("format", std::string{});
+            a.dimensions = aj.value("dimensions", std::string{});
+            a.filePath   = aj["filePath"].get<std::string>();
+            a.sizeKb     = aj.value("sizeKb", 0);
+            out.push_back(std::move(a));
+        }
+    }
+    return out;
+}
+
+Result<void> saveAssetsToFile(const std::filesystem::path&    path,
+                              const std::vector<StoredAsset>& assets) {
+    if (path.empty()) {
+        return std::unexpected(Error{ErrorCode::InvalidArgument, "Assets store path is empty."});
+    }
+    json arr = json::array();
+    for (const auto& a : assets) {
+        arr.push_back(json{
+            {"id", a.id},
+            {"name", a.name},
+            {"format", a.format},
+            {"dimensions", a.dimensions},
+            {"filePath", a.filePath},
+            {"sizeKb", a.sizeKb},
+        });
+    }
+    const json doc{
+        {"version", kPresetSchemaVersion},
+        {"assets", std::move(arr)},
+    };
+    return writeJsonAtomically(path, doc);
+}
+
 }  // namespace danji::ui
