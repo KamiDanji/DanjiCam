@@ -18,7 +18,7 @@ The cascade follows MediaPipe's landmarkers in video mode (`src/tracking/tracker
 - Up to two hands. With none tracked, the palm detector runs every run; with one, every third run. A palm or crop that overlaps a tracked hand (IoU > 0.5) is that hand.
 - Blendshapes run on the raw mesh when the face is present and expressions are enabled. The segmenter runs every run, on the whole frame stretched.
 - Landmarks are smoothed with the One-Euro filter (MediaPipe's tuning). Head pose is computed from the smoothed mesh. Crops use the raw landmarks.
-- One hand per side in `Subject`: if both crops report the same side, the one with the higher presence wins.
+- One hand per side in `Subject`. If both crops report the same side, the crop that held that side on the previous run keeps it, so the side never flips between two hands; otherwise the one with the higher presence wins.
 - Latency: a result is published at the first output tick after inference, with its matte. Measured on the RTX 4070 (TensorRT-RTX, 1080p Clean frames, all parts on): 30 Hz, about 5–9 ms of inference per run, 30 ms from capture to publication.
 
 ## Conventions (set A, M2.3)
@@ -36,6 +36,7 @@ These are the meanings the decoders guarantee. Consumers (VFX anchors, gestures)
 | `Face::pitch` | Radians. Positive = the nose turns **down**. |
 | `Face::expressions` | From the 52 blendshapes. `Left`/`Right` follow MediaPipe's channel names. `TongueOut` is always `nullopt` in set A. |
 | `Hand::handedness` | The subject's **anatomical** hand. MediaPipe labels hands as if the image were mirrored; the decoder corrects for the unmirrored camera image. |
+| `TrackingResult::sourceSize` | The analysed frame's size in pixels (M2.5). Multiply y by `height / width` to compare distances along x and y. |
 | `TrackingResult::segmentation` | R8 matte, 256×256, **stretched over the whole frame**: matte UV = frame UV (no letterbox). 1 = person (hair, skin, clothes, accessories), 0 = background: 1 − P(background) from the 6-class segmenter. Sample it with linear filtering. |
 | `BodyPose::joints` | Indexed by `BodyJoint` (the same 33-point layout as MediaPipe Pose). `Left`/`Right` are the subject's sides. |
 
