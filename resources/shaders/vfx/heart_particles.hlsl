@@ -60,8 +60,10 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     if (resetFlag != 0u) {
         p.lifetime = 0.0;
         p.age      = 0.0;
-        gParticlesRW[idx] = p;
-        return;
+        if (burstCount == 0u) {
+            gParticlesRW[idx] = p;
+            return;
+        }
     }
 
     // Advance living particle.

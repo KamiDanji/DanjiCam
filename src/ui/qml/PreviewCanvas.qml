@@ -74,31 +74,39 @@ Item {
                 }
             }
 
-            // Background plate pill for Disappearance (FR-12)
+            // Background plate pill for Disappearance (FR-12, M3.4 3s countdown)
             Rectangle {
                 height: 22
                 width: plateText.implicitWidth + 16
                 radius: 4
-                color: root.viewModel.hasBackgroundPlate ? Theme.successSoft : Theme.bgCard
-                border.color: root.viewModel.hasBackgroundPlate ? Theme.success : Theme.border
+                color: root.viewModel.plateCountdownSeconds > 0 ? Theme.warningSoft
+                       : (root.viewModel.hasBackgroundPlate ? Theme.successSoft : Theme.bgCard)
+                border.color: root.viewModel.plateCountdownSeconds > 0 ? Theme.warning
+                              : (root.viewModel.hasBackgroundPlate ? Theme.success : Theme.border)
                 anchors.verticalCenter: parent.verticalCenter
 
                 Text {
                     id: plateText
                     anchors.centerIn: parent
-                    text: root.viewModel.hasBackgroundPlate ? qsTr("Plate: Ready") : qsTr("Capture Plate")
-                    color: root.viewModel.hasBackgroundPlate ? Theme.success : Theme.textSecondary
+                    text: root.viewModel.plateCountdownSeconds > 0
+                          ? qsTr("Cancel (%1s)").arg(root.viewModel.plateCountdownSeconds)
+                          : (root.viewModel.hasBackgroundPlate ? qsTr("Plate: Ready") : qsTr("Capture Plate (3s)"))
+                    color: root.viewModel.plateCountdownSeconds > 0 ? Theme.warning
+                           : (root.viewModel.hasBackgroundPlate ? Theme.success : Theme.textSecondary)
                     font.pixelSize: 10
+                    font.bold: root.viewModel.plateCountdownSeconds > 0
                 }
 
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        if (root.viewModel.hasBackgroundPlate) {
+                        if (root.viewModel.plateCountdownSeconds > 0) {
+                            root.viewModel.cancelBackgroundPlateCountdown()
+                        } else if (root.viewModel.hasBackgroundPlate) {
                             root.viewModel.clearBackgroundPlate()
                         } else {
-                            root.viewModel.captureBackgroundPlate()
+                            root.viewModel.startBackgroundPlateCountdown(3)
                         }
                     }
                 }
@@ -231,6 +239,37 @@ Item {
                     sourceComponent: Component {
                         TrackingDebugOverlay {
                             viewModel: root.viewModel
+                        }
+                    }
+                }
+
+                // 3-second Background Plate countdown overlay (M3.4, FR-12)
+                Rectangle {
+                    visible: root.viewModel.plateCountdownSeconds > 0
+                    anchors.centerIn: parent
+                    width: 260
+                    height: 112
+                    radius: Theme.radiusLg
+                    color: "#d90e1118"
+                    border.color: Theme.warning
+                    border.width: 2
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: qsTr("Step out of frame...")
+                            color: Theme.warning
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: root.viewModel.plateCountdownSeconds.toString()
+                            color: "#ffffff"
+                            font.pixelSize: 42
+                            font.bold: true
                         }
                     }
                 }

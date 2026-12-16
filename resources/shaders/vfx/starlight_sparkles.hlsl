@@ -45,8 +45,10 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     if (resetFlag != 0u) {
         p.lifetime = 0.0;
         p.age = 0.0;
-        gSparklesRW[idx] = p;
-        return;
+        if (burstCount == 0u) {
+            gSparklesRW[idx] = p;
+            return;
+        }
     }
 
     if (p.lifetime > 0.0) {

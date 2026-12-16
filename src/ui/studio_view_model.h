@@ -79,6 +79,7 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(bool disappeared READ disappeared NOTIFY statusChanged)
     Q_PROPERTY(QString presenceStateText READ presenceStateText NOTIFY statusChanged)
     Q_PROPERTY(bool hasBackgroundPlate READ hasBackgroundPlate NOTIFY statusChanged)
+    Q_PROPERTY(int plateCountdownSeconds READ plateCountdownSeconds NOTIFY plateCountdownChanged)
 
     Q_PROPERTY(double outputFps READ outputFps NOTIFY telemetryChanged)
     Q_PROPERTY(double gpuFrameMs READ gpuFrameMs NOTIFY telemetryChanged)
@@ -173,6 +174,7 @@ public:
     [[nodiscard]] bool    disappeared() const { return status_.presence == compositor::PresenceState::Disappeared; }
     [[nodiscard]] QString presenceStateText() const;
     [[nodiscard]] bool    hasBackgroundPlate() const { return status_.hasBackgroundPlate; }
+    [[nodiscard]] int     plateCountdownSeconds() const { return plateCountdownSeconds_; }
 
     [[nodiscard]] double  outputFps() const { return static_cast<double>(status_.outputFps); }
     [[nodiscard]] double  gpuFrameMs() const { return static_cast<double>(status_.gpuFrameMs); }
@@ -223,6 +225,8 @@ public:
     Q_INVOKABLE void toggleCleanOutput();
     Q_INVOKABLE void resumeProcessedOutput();
     Q_INVOKABLE void toggleDisappear();
+    Q_INVOKABLE void startBackgroundPlateCountdown(int seconds = 3);
+    Q_INVOKABLE void cancelBackgroundPlateCountdown();
     Q_INVOKABLE void captureBackgroundPlate();
     Q_INVOKABLE void clearBackgroundPlate();
     Q_INVOKABLE void setPreviewEnabled(bool enabled);
@@ -278,6 +282,7 @@ signals:
     void gestureMappingsChanged();
     void trackingOverlayChanged();
     void lastGestureChanged();
+    void plateCountdownChanged();
     void burstTriggered(const QString& layerId);
 
 private:
@@ -362,6 +367,8 @@ private:
     QVariantMap                             trackingOverlay_;
     QTimer                                  trackingPollTimer_;
     QTimer                                  gestureClearTimer_;
+    QTimer                                  plateCountdownTimer_;
+    int                                     plateCountdownSeconds_ = 0;
     Timestamp                               lastTelemetryEmitTime_{};
     std::shared_ptr<const tracking::TrackingResult> lastTrackingPtr_;
     QString                                 lastGestureLabel_;

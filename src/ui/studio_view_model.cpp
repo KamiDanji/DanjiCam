@@ -185,12 +185,26 @@ StudioViewModel::StudioViewModel(app::EngineController& controller, QString vers
     gestureClearTimer_.setSingleShot(true);
     gestureClearTimer_.setInterval(1800);
     connect(&gestureClearTimer_, &QTimer::timeout, this, &StudioViewModel::clearLastGestureLabel);
+
+    plateCountdownTimer_.setInterval(1000);
+    connect(&plateCountdownTimer_, &QTimer::timeout, this, [this] {
+        if (plateCountdownSeconds_ <= 1) {
+            plateCountdownTimer_.stop();
+            plateCountdownSeconds_ = 0;
+            emit plateCountdownChanged();
+            captureBackgroundPlate();
+        } else {
+            --plateCountdownSeconds_;
+            emit plateCountdownChanged();
+        }
+    });
 }
 
 StudioViewModel::~StudioViewModel() {
     // Cancel engine subscriptions first so no callback runs during QObject teardown.
     trackingPollTimer_.stop();
     gestureClearTimer_.stop();
+    plateCountdownTimer_.stop();
     gestureEventSub_.reset();
     statusSub_.reset();
     layerStackSub_.reset();
@@ -761,7 +775,22 @@ void StudioViewModel::toggleDisappear() {
     }
 }
 
+void StudioViewModel::startBackgroundPlateCountdown(int seconds) {
+    const int clamped = std::clamp(seconds, 1, 10);
+    plateCountdownSeconds_ = clamped;
+    plateCountdownTimer_.start();
+    emit plateCountdownChanged();
+}
+
+void StudioViewModel::cancelBackgroundPlateCountdown() {
+    if (plateCountdownSeconds_ == 0 && !plateCountdownTimer_.isActive()) return;
+    plateCountdownTimer_.stop();
+    plateCountdownSeconds_ = 0;
+    emit plateCountdownChanged();
+}
+
 void StudioViewModel::captureBackgroundPlate() {
+    cancelBackgroundPlateCountdown();
     (void)controller_.captureBackgroundPlate();
 }
 
