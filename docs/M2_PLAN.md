@@ -148,7 +148,11 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   the 50 ms target, because a finished result waited for the next tick. `OutputEngine::wake()` now
   lets tracking publish at once: p95 38.3 ms on TensorRT-RTX and 41.6 ms on DirectML; the app's
   mean latency fell from about 30 ms to 18 ms.
-- **Next: M2.7**, the owner's Brio clips, then ADR-0007 and the FR-09 thresholds.
+- **M2 closed (2026-12-16).** The owner dropped the Brio clips. ADR-0007 is accepted (set A) on the
+  parity, clip-pipeline and live measurements above, and the FR-09 thresholds are in `docs/PRD.md`.
+  Not done, by the owner's decision: P6 on real Brio footage (lighting, occlusion, posture) and
+  recorded gesture fixtures. The tools stay for later. The live gesture check with the debug overlay
+  is left to the owner, in normal use.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late
