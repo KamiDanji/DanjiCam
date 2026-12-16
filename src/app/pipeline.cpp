@@ -18,6 +18,7 @@
 
 #include <objbase.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -27,6 +28,7 @@
 #include <mutex>
 #include <thread>
 #include <type_traits>
+#include <variant>
 
 namespace danji::app {
 
@@ -225,7 +227,7 @@ public:
     }
 
     // ---- Gestures (M2) ----
-    std::vector<gesture::GestureDescriptor> availableGestures() const override { return {}; }
+    std::vector<gesture::GestureDescriptor> availableGestures() const override { return gesture::builtinGestures(); }
 
     std::vector<gesture::GestureMapping> gestureMappings() const override {
         std::scoped_lock lock(stateMutex_);
@@ -233,8 +235,11 @@ public:
     }
 
     void setGestureMappings(std::vector<gesture::GestureMapping> mappings) override {
-        std::scoped_lock lock(stateMutex_);
-        mappings_ = std::move(mappings);
+        {
+            std::scoped_lock lock(stateMutex_);
+            mappings_ = mappings;
+        }
+        post([this, m = std::move(mappings)]() mutable { mapper_.setMappings(std::move(m)); });
     }
 
     // ---- Disappearance (M3) ----
@@ -308,11 +313,14 @@ private:
             std::deque<Task> tasks;
             {
                 std::unique_lock lock(queueMutex_);
-                queueCv_.wait_until(lock, nextStatus, [this] { return stopping_ || !queue_.empty(); });
+                // While tracking runs, wake often enough to see every result (30 Hz).
+                const auto wake = tracking_ ? std::min(nextStatus, steady_clock::now() + kGesturePoll) : nextStatus;
+                queueCv_.wait_until(lock, wake, [this] { return stopping_ || !queue_.empty(); });
                 if (stopping_ && queue_.empty()) break;
                 tasks.swap(queue_);
             }
             for (auto& task : tasks) task();
+            pollGestures();
 
             const auto now = steady_clock::now();
             if (now >= nextStatus) {
@@ -327,6 +335,59 @@ private:
     }
 
     // ---- Control thread only ----
+
+    // Feeds each new tracking result to the recognizer and applies mapped actions.
+    void pollGestures() {
+        if (!tracking_) return;
+        auto result = tracking_->latest();
+        if (!result || result == lastTracking_) return;
+        lastTracking_ = std::move(result);
+        const auto events = recognizer_.update(*lastTracking_);
+        if (events.empty()) return;
+        for (const auto& e : events) {
+            if (e.phase == gesture::GesturePhase::Hold) continue;
+            log::info("gesture: {} {}{} ({:.2f})", e.gesture.value, e.phase == gesture::GesturePhase::Begin ? "begin" : "end",
+                      e.hand ? (*e.hand == tracking::Handedness::Left ? ", left hand" : ", right hand") : "",
+                      e.confidence);
+        }
+        for (const auto& action : mapper_.resolve(events)) applyAction(action);
+    }
+
+    void applyAction(const gesture::Action& action) {
+        std::visit(
+            [this](const auto& a) {
+                using A = std::decay_t<decltype(a)>;
+                if constexpr (std::is_same_v<A, gesture::TriggerEffect>) {
+                    triggerEffect(a.layerId);
+                } else if constexpr (std::is_same_v<A, gesture::ToggleLayer> ||
+                                     std::is_same_v<A, gesture::SetLayerParam>) {
+                    vfx::LayerStack stack;
+                    {
+                        std::scoped_lock lock(stateMutex_);
+                        auto it = std::ranges::find(layerStack_.layers, a.layerId, &vfx::Layer::id);
+                        if (it == layerStack_.layers.end()) {
+                            log::warn("gesture: no layer '{}'", a.layerId);
+                            return;
+                        }
+                        if constexpr (std::is_same_v<A, gesture::ToggleLayer>) {
+                            it->enabled = !it->enabled;
+                        } else {
+                            it->params[a.param] = a.value;
+                        }
+                        stack = layerStack_;
+                    }
+                    layerSubs_.invoke(stack);
+                } else if constexpr (std::is_same_v<A, gesture::Disappear>) {
+                    requestDisappear();
+                } else if constexpr (std::is_same_v<A, gesture::Reappear>) {
+                    requestReappear();
+                } else {
+                    log::info("gesture: preset '{}' ignored until presets (M5)", a.presetId);
+                }
+            },
+            action);
+    }
+
     std::vector<capture::CameraDeviceInfo> listCameras() const {
         std::vector<capture::CameraDeviceInfo> list;
         if (!options_.realCameras) {
@@ -531,6 +592,11 @@ private:
     bool                                     preferFrameRate_ = true;
     bool                                     statusDirty_     = true;
     steady_clock::time_point                 nextStatsLog_    = steady_clock::now() + std::chrono::seconds{3};
+
+    gesture::GestureRecognizer                      recognizer_;
+    gesture::GestureMapper                          mapper_;
+    std::shared_ptr<const tracking::TrackingResult> lastTracking_;
+    static constexpr std::chrono::milliseconds      kGesturePoll{10};
 
     std::atomic<std::uint64_t> delivered_{0};  // camera frames received (capture thread)
 
