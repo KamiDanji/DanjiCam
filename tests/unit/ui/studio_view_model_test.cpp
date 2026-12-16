@@ -426,15 +426,17 @@ TEST(StudioViewModelTest, SurfacesM2TrackingStatusAndTelemetry) {
     tracking::TrackingStatus running{};
     running.state       = tracking::TrackingState::Running;
     running.provider    = "TensorRT-RTX";
-    running.rateHz      = 30.0f;
-    running.latencyMs   = 18.5f;
-    running.inferenceMs = 4.1f;
+    running.rateHz       = 30.0f;
+    running.latencyMs    = 18.5f;
+    running.latencyP95Ms = 38.3f;
+    running.inferenceMs  = 4.1f;
     controller.simulateTrackingStatus(running);
     EXPECT_EQ(vm.trackingStateText(), QStringLiteral("Running"));
     EXPECT_EQ(vm.trackingStateLevel(), QStringLiteral("ok"));
     EXPECT_EQ(vm.trackingProvider(), QStringLiteral("TensorRT-RTX"));
     EXPECT_NEAR(vm.trackingRateHz(), 30.0, 1e-2);
     EXPECT_NEAR(vm.trackingLatencyMs(), 18.5, 1e-2);
+    EXPECT_NEAR(vm.trackingLatencyP95Ms(), 38.3, 1e-2);
     EXPECT_NEAR(vm.trackingInferenceMs(), 4.1, 1e-2);
     EXPECT_FALSE(vm.trackingDegraded());
 

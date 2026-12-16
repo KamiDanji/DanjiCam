@@ -210,15 +210,16 @@ Item {
 
             Text {
                 text: (root.snap && root.snap.active)
-                      ? qsTr("Tracking · %1 · %2 ms")
+                      ? qsTr("Tracking · %1 · %2 ms (p95 %3 ms)")
                         .arg(root.snap.backend || "GPU")
                         .arg(Number(root.snap.latencyMs || 0).toFixed(1))
+                        .arg(root.viewModel.trackingLatencyP95Ms.toFixed(1))
                       : (root.viewModel.trackingStateText === "Running"
-                         ? qsTr("Tracking · %1 · %2 Hz · %3 ms lat (%4 ms inf)")
+                         ? qsTr("Tracking · %1 · %2 Hz · %3 ms (p95 %4 ms)")
                            .arg(root.viewModel.trackingProvider.length > 0 ? root.viewModel.trackingProvider : "GPU")
                            .arg(root.viewModel.trackingRateHz.toFixed(1))
                            .arg(root.viewModel.trackingLatencyMs.toFixed(1))
-                           .arg(root.viewModel.trackingInferenceMs.toFixed(1))
+                           .arg(root.viewModel.trackingLatencyP95Ms.toFixed(1))
                          : qsTr("Tracking HUD · %1").arg(root.viewModel.trackingStateText))
                 color: Theme.textPrimary
                 font.pixelSize: 10

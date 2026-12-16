@@ -69,6 +69,7 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(QString trackingLastError READ trackingLastError NOTIFY statusChanged)
     Q_PROPERTY(double trackingRateHz READ trackingRateHz NOTIFY telemetryChanged)
     Q_PROPERTY(double trackingLatencyMs READ trackingLatencyMs NOTIFY telemetryChanged)
+    Q_PROPERTY(double trackingLatencyP95Ms READ trackingLatencyP95Ms NOTIFY telemetryChanged)
     Q_PROPERTY(double trackingInferenceMs READ trackingInferenceMs NOTIFY telemetryChanged)
 
     // Disappearance state (FR-12, independent of OutputSource).
@@ -160,6 +161,7 @@ public:
     [[nodiscard]] QString trackingLastError() const { return QString::fromStdString(status_.tracking.lastError); }
     [[nodiscard]] double  trackingRateHz() const { return static_cast<double>(status_.tracking.rateHz); }
     [[nodiscard]] double  trackingLatencyMs() const { return static_cast<double>(status_.tracking.latencyMs); }
+    [[nodiscard]] double  trackingLatencyP95Ms() const { return static_cast<double>(status_.tracking.latencyP95Ms); }
     [[nodiscard]] double  trackingInferenceMs() const { return static_cast<double>(status_.tracking.inferenceMs); }
 
     [[nodiscard]] bool    disappeared() const { return status_.presence == compositor::PresenceState::Disappeared; }
