@@ -122,6 +122,62 @@ Item {
         }
     }
 
+    // Live facial expression meters (bottom-right, visible when face is tracked)
+    Rectangle {
+        visible: Boolean(root.snap && root.snap.face && root.snap.face.tracked && root.snap.face.expressions)
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 10
+        width: 144
+        height: exprCol.implicitHeight + 14
+        radius: 4
+        color: "#cc0e1118"
+        border.color: Theme.borderStrong
+
+        Column {
+            id: exprCol
+            anchors.fill: parent
+            anchors.margins: 7
+            spacing: 4
+
+            Repeater {
+                model: [
+                    { key: "smile", label: "Smile", col: Theme.accent },
+                    { key: "jaw",   label: "Jaw",   col: Theme.cyan },
+                    { key: "brow",  label: "Brow",  col: Theme.warning },
+                    { key: "blink", label: "Blink", col: "#c084fc" }
+                ]
+                delegate: Row {
+                    required property var modelData
+                    readonly property real val: (root.snap && root.snap.face && root.snap.face.expressions)
+                                                ? Number(root.snap.face.expressions[modelData.key] || 0)
+                                                : 0
+                    spacing: 6
+                    Text {
+                        width: 34
+                        text: modelData.label
+                        color: Theme.textSecondary
+                        font.pixelSize: 9
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Rectangle {
+                        width: 86
+                        height: 6
+                        radius: 3
+                        color: Theme.bgCard
+                        anchors.verticalCenter: parent.verticalCenter
+                        Rectangle {
+                            width: parent.width * Math.max(0, Math.min(1, val))
+                            height: parent.height
+                            radius: 3
+                            color: modelData.col
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Compact tracking telemetry badge (bottom-left)
     Rectangle {
         anchors.left: parent.left
