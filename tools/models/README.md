@@ -77,3 +77,27 @@ One difference remains. On `portrait`, a half-visible hand scores 0.69 hand pres
 4. Update the URL and `URL_HASH` in `src/tracking/CMakeLists.txt` and the table above.
 
 Changing the models changes tracking behaviour, so announce it in the PR.
+
+## Clips (M2.7, P6)
+
+The engine on real camera footage, compared with MediaPipe on the same frames.
+
+1. Record clips with the Brio, for example in the Windows Camera app at 1080p. Keep them out of
+   the repository (`out/clips/`): they show people.
+2. Run the engine on every frame (TensorRT-RTX or DirectML; frames are tracked one at a time, so
+   results do not depend on the machine's speed):
+   `out/build/windows-msvc-release/tools/clip_eval/danji_clip_eval.exe clip.mp4 clip.danji.jsonl`
+3. Run MediaPipe's landmarkers in VIDEO mode on the same clip (parity venv; needs opencv, which
+   mediapipe installs):
+   `python mediapipe_video_reference.py out/models-build/dl clip.mp4 clip.mp.jsonl`
+4. Compare: `python compare_clip.py clip.danji.jsonl clip.mp.jsonl` prints, per part, how often
+   each side finds it, the pixel difference (median, p95), frame-to-frame jitter for both, the
+   matte's person fraction and stability, and the recognized gestures.
+5. A gesture clip becomes a test fixture (hand landmarks only):
+   `python make_gesture_fixture.py clip.danji.jsonl tests/fixtures/gestures/<name>.jsonl builtin.open_palm:right ...`
+
+What the first run found: on a still image our pose jittered more than MediaPipe's, because the
+crop for the next frame came from raw alignment points. The tracker now smooths them first, as
+MediaPipe does (One-Euro, min cutoff 0.01, beta 10). Visible-joint jitter on a still portrait went
+from 3.1 to 0.19 px (MediaPipe's Python landmarker: 1.9 px).
+

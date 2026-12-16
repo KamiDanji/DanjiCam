@@ -365,7 +365,8 @@ private:
                     BodyPose              pose;
                     std::array<Point2, 2> alignment{};
                     decodePose(model.output(0), model.output(3), roi, job.size, pose, alignment);
-                    tracker_.poseObserved(alignment, presence);
+                    tracker_.poseObserved(alignment, presence,
+                                          poseSmoother_.last ? seconds(job.captureTime - *poseSmoother_.last) : 0.f);
                     if (!tracker_.poseRoi()) break;
                     poseSmoother_.apply(pose.joints, job.captureTime);
                     subject.body = pose;

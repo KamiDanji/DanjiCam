@@ -61,10 +61,15 @@ danji_add_test(danji_output_gpu_tests gpu
         gpu/output/output_steady_state_test.cpp
     LINK danji::output)
 
+find_package(nlohmann_json CONFIG REQUIRED)
 danji_add_test(danji_gesture_tests unit
-    SOURCES unit/gesture/gesture_test.cpp
-    LINK danji::gesture)
+    SOURCES
+        unit/gesture/fixture_test.cpp
+        unit/gesture/gesture_test.cpp
+    LINK danji::gesture nlohmann_json::nlohmann_json)
 target_include_directories(danji_gesture_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/gesture)
+target_compile_definitions(danji_gesture_tests PRIVATE
+    DANJI_GESTURE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/gestures")
 
 danji_add_test(danji_app_tests unit
     SOURCES unit/app/pipeline_logic_test.cpp

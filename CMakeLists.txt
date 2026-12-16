@@ -42,6 +42,7 @@ endif()
 if(DANJI_BUILD_TESTS)
     add_subdirectory(tests)
     add_subdirectory(tools/tracking_probe)   # developer tool: set-A parity against MediaPipe
+    add_subdirectory(tools/clip_eval)        # developer tool: the engine on video clips (P6)
 endif()
 
 if(DANJI_BUILD_PROTOTYPES)
