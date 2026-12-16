@@ -10,6 +10,7 @@
 #include <avrt.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -20,7 +21,9 @@ namespace danji::output {
 
 namespace {
 
-constexpr std::size_t kPoolDepth = 4;  // clean frames in flight: current + held by sinks/compose (M3)
+constexpr std::size_t kPoolDepth = 8;  // clean frames in flight: current, compose input and package, last emitted, sinks
+constexpr int         kMaxRepeats = 2;   // §7.4: repeat the last Processed frame for at most 2 ticks
+constexpr int         kLatchTicks = 30;  // §7.4: then Clean; latched after 30 non-Processed ticks
 
 using HundredNs = std::chrono::duration<long long, std::ratio<1, 10'000'000>>;
 
@@ -58,6 +61,73 @@ struct OutputEngine::Impl {
 
     mutable std::mutex statsMutex;
     OutputStats        stats;
+
+    // Processed path. `composeMutex` guards the offered tick and the pending package.
+    bool                    processedEnabled = false;
+    std::mutex              composeMutex;
+    std::condition_variable composeCv;
+    ComposeTick             offered;            // the newest tick for the compose thread
+    std::uint64_t           taken = 0;          // sequence of the last tick handed out
+    bool                    cancelled = false;
+    ProcessedPackage        pending;            // newest unexecuted package
+    // Output thread only.
+    ProcessedPackage        lastProcessed;      // executed; repeated on misses
+    std::uint64_t           executedSequence = 0;
+    int                     repeats = 0;
+    int                     nonProcessedRun = 0;
+    bool                    latched = false;
+    bool                    sawPackage = false;  // since Processed was (re)selected
+    OutputSource            lastRequested = OutputSource::Processed;
+    ProcessedState          processedState = ProcessedState::Direct;
+
+    // Picks the Processed frame for this tick (§7.4); null means emit Clean.
+    const gpu::GpuFrame* processedFrame(const gpu::GpuFramePtr& cleanFrame, Timestamp now, std::uint64_t seq) {
+        {
+            std::lock_guard lock(composeMutex);
+            offered = {cleanFrame, now, seq};
+        }
+        composeCv.notify_one();
+        ProcessedPackage fresh;
+        {
+            std::lock_guard lock(composeMutex);
+            if (pending.sequence > executedSequence) fresh = std::move(pending);
+            pending = {};
+        }
+        auto& ctx = device->immediateContext();
+        const gpu::GpuFrame* out = nullptr;
+        if (fresh.sequence != 0) {
+            sawPackage = true;
+            executedSequence = fresh.sequence;
+            if (fresh.commands) ctx.ExecuteCommandList(fresh.commands.Get(), FALSE);
+            if (fresh.frame) {
+                lastProcessed = std::move(fresh);
+                repeats = 0;
+                out = lastProcessed.frame.get();
+                std::lock_guard lock(statsMutex);
+                ++stats.processedPackages;
+            }
+        } else if (lastProcessed.frame && repeats < kMaxRepeats) {
+            ++repeats;
+            out = lastProcessed.frame.get();
+            std::lock_guard lock(statsMutex);
+            ++stats.processedRepeats;
+        }
+        if (out != nullptr) {
+            nonProcessedRun = 0;
+            processedState = ProcessedState::Healthy;
+            return out;
+        }
+        lastProcessed = {};  // a stale frame must not come back after Clean was emitted
+        if (sawPackage && ++nonProcessedRun >= kLatchTicks) {
+            latched = true;
+            log::warn("output: Processed latched to Clean after {} ticks without a frame; select Processed to retry",
+                      kLatchTicks);
+        }
+        processedState = latched ? ProcessedState::Latched : ProcessedState::Degraded;
+        std::lock_guard lock(statsMutex);
+        ++stats.processedMisses;
+        return nullptr;
+    }
 
     Result<void> ensureUpload(Size2D size) {
         if (upload && uploadSize == size) return {};
@@ -154,7 +224,30 @@ struct OutputEngine::Impl {
         info.sequence = ++sequence;
         info.outputTime = now;
         info.requested = router->source();
-        info.effective = info.requested;  // no compositor yet (M3): Processed == Clean
+        info.effective = info.requested;
+        if (processedEnabled) {
+            if (info.requested == OutputSource::Clean) {
+                info.effective = OutputSource::Clean;
+                lastProcessed = {};
+            } else {
+                if (lastRequested == OutputSource::Clean) {  // the user selected Processed: retry
+                    latched = false;
+                    sawPackage = false;
+                    nonProcessedRun = 0;
+                }
+                if (!cameraAvailable) {
+                    lastProcessed = {};  // the "camera unavailable" frame, for both sources
+                } else if (latched) {
+                    info.effective = OutputSource::Clean;
+                    processedState = ProcessedState::Latched;
+                } else if (const gpu::GpuFrame* p = processedFrame(clean, now, info.sequence)) {
+                    frame = p;
+                } else {
+                    info.effective = OutputSource::Clean;
+                }
+            }
+            lastRequested = info.requested;
+        }
         if (frame != nullptr) {
             for (IVideoSink* sink : sinks) sink->push(*frame, info);
         }
@@ -172,6 +265,7 @@ struct OutputEngine::Impl {
         stats.cameraAvailable = cameraAvailable;
         stats.effectiveSource = info.effective;
         stats.texturesCreated = pool->texturesCreated() + uploadsCreated;
+        stats.processed = processedEnabled ? processedState : ProcessedState::Direct;
     }
 
     void run() {
@@ -259,6 +353,10 @@ Result<void> OutputEngine::start() {
     for (IVideoSink* sink : s.sinks) {
         if (auto r = sink->open(s.options.format); !r) return r;
     }
+    {
+        std::lock_guard lock(s.composeMutex);
+        s.cancelled = false;
+    }
     s.running = true;
     s.thread = std::thread([&s] { s.run(); });
     log::info("output: started {}x{} @ {:.2f} fps, {} sink(s)", s.options.format.size.width,
@@ -268,9 +366,50 @@ Result<void> OutputEngine::start() {
 
 void OutputEngine::stop() noexcept {
     Impl& s = *impl_;
+    cancelComposeWaits();
     if (!s.running.exchange(false)) return;
     if (s.thread.joinable()) s.thread.join();
     for (IVideoSink* sink : s.sinks) sink->close();
+    std::lock_guard lock(s.composeMutex);
+    s.pending = {};
+    s.offered = {};
+    s.lastProcessed = {};
+}
+
+void OutputEngine::enableProcessed() {
+    if (!impl_->running) {
+        impl_->processedEnabled = true;
+        impl_->processedState = ProcessedState::Healthy;
+    }
+}
+
+std::optional<ComposeTick> OutputEngine::waitComposeTick(std::chrono::milliseconds timeout) {
+    Impl&             s = *impl_;
+    std::unique_lock  lock(s.composeMutex);
+    const bool ready = s.composeCv.wait_for(lock, timeout, [&] { return s.cancelled || s.offered.sequence > s.taken; });
+    if (!ready || s.cancelled) return std::nullopt;
+    s.taken = s.offered.sequence;
+    ComposeTick tick = std::move(s.offered);
+    s.offered = {};
+    return tick;
+}
+
+void OutputEngine::publishProcessed(ProcessedPackage package) {
+    ProcessedPackage previous;
+    {
+        std::lock_guard lock(impl_->composeMutex);
+        if (impl_->cancelled) return;
+        previous = std::exchange(impl_->pending, std::move(package));
+    }
+    // `previous` (never executed) is released here, outside the lock.
+}
+
+void OutputEngine::cancelComposeWaits() noexcept {
+    {
+        std::lock_guard lock(impl_->composeMutex);
+        impl_->cancelled = true;
+    }
+    impl_->composeCv.notify_all();
 }
 
 void OutputEngine::submitCameraFrame(gpu::CpuNv12FramePtr frame) { impl_->camera.store(std::move(frame)); }
