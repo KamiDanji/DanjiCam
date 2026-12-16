@@ -2,12 +2,24 @@
 
 - **Canonical types** (`tracking_types.h`): model-independent. The body skeleton has 33 named joints (a superset convenient for both candidate model families), hands have 21 points, expressions are ARKit-style channels where unsupported channels are `nullopt`, and the segmentation matte is a GPU texture.
 - Coordinates are normalized to the **source frame** (`x, y ∈ [0,1]`). Aspect correction is the consumer's responsibility.
-- `ITrackingEngine`:
-  - `submit()` is non-blocking and latest-wins. Frames submitted while busy replace the pending one.
+- `ITrackingEngine` (`createTrackingEngine(device, options)`, M2.4):
+  - `submit(clean)` runs **on the output thread only**, once per tick, with the newest Clean frame (null while the camera is unavailable). It is the output engine's frame tap. It uses the immediate context, which the output thread owns (ADR-0012), and never waits for inference. When the tracking thread is idle, it publishes the finished result (drawing its matte) and prepares the planned model inputs from the frame. When inference is busy, the frame is skipped: latest-wins. Frames are taken at most at `targetRateHz`.
   - `latest()` returns the most recent result and never waits for inference. It contends only on `LatestValue`'s O(1) pointer-copy lock (see core.md). The compositor extrapolates it to output time using `sourceCaptureTime`.
-  - `configure()` lets the governor lower the rate or resolution and disable parts.
+  - `configure()` lets the governor lower the rate and disable parts. It applies from the next run; a disabled part's track is dropped. `inputScale` is not used before M5.
+  - `status()`: `state` (`Off`, `Loading`, `Running`, `Unavailable`), `provider`, `rateHz` (results per second), `latencyMs` (capture of the analysed frame to publication), `inferenceMs` (one run: every model and decoding), `degraded` and `lastError`.
+- Creation fails only if the shaders cannot be built. The models load on the tracking thread: from `models` next to the executable, with the TensorRT-RTX runtime cache in `%LOCALAPPDATA%\DanjiCam\trt-cache`. Without a GPU inference provider, or if a model fails to load, the state becomes `Unavailable` and the output is unaffected.
 - `degraded = true` means a partial or throttled result. Effects should fade instead of snapping.
 - The inference runtime (ADR-0006) and models (ADR-0007) live behind this interface. M2 uses model set A (MediaPipe); ADR-0007 is accepted after P6.
+
+## Scheduling (M2.4)
+
+The cascade follows MediaPipe's landmarkers in video mode (`src/tracking/tracker.h`):
+- A part is found by its detector on the whole frame (letterboxed square), then tracked: each run's crop comes from the previous run's landmarks. The detector runs again only when the part is lost (presence below 0.5, or its model failed). A detection becomes a landmark crop on the next run, so acquiring a part takes one run.
+- Up to two hands. With none tracked, the palm detector runs every run; with one, every third run. A palm or crop that overlaps a tracked hand (IoU > 0.5) is that hand.
+- Blendshapes run on the raw mesh when the face is present and expressions are enabled. The segmenter runs every run, on the whole frame stretched.
+- Landmarks are smoothed with the One-Euro filter (MediaPipe's tuning). Head pose is computed from the smoothed mesh. Crops use the raw landmarks.
+- One hand per side in `Subject`: if both crops report the same side, the one with the higher presence wins.
+- Latency: a result is published at the first output tick after inference, with its matte. Measured on the RTX 4070 (TensorRT-RTX, 1080p Clean frames, all parts on): 30 Hz, about 5–9 ms of inference per run, 30 ms from capture to publication.
 
 ## Conventions (set A, M2.3)
 

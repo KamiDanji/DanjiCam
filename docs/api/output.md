@@ -17,7 +17,9 @@
 - Each tick:
   1. If a new camera frame was submitted, upload it (`Map(WRITE_DISCARD)` into a dynamic NV12 texture), and convert it into a pooled `RGBA16F` frame at the output size (Fill: crop to cover; the camera's matrix and range are honoured). This is the **Clean** frame.
   2. Without a new camera frame for `cameraTimeout` (default 1 s), or before the first one, emit the "camera unavailable" frame instead (ARCHITECTURE §10). Until then, repeat the last frame.
-  3. Read the router once, push to every sink, `Flush()`.
+  3. Call the frame tap, if one is set, with the Clean frame (null while the camera is unavailable).
+  4. Read the router once, push to every sink, `Flush()`.
+- `setFrameTap(tap)` (M2.4), before `start()`: the tap runs on the output thread every tick, may use the immediate context and must not block. The pipeline sets it to the tracking engine's `submit()`.
 - Until the compositor exists (M3), Processed has no effect layers: it emits the Clean frame with `effective = requested`.
 - `stats()`: sequence, output fps, late ticks, camera frames uploaded, `cameraAvailable`, effective source.
 - Sinks are added before `start()`, opened by `start()`, and closed by `stop()`; no sink is called after `stop()` returns.

@@ -105,7 +105,18 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   frame. The segmenter sees the whole frame stretched, as MediaPipe's ImageSegmenter does, so matte UV
   = frame UV. Against MediaPipe the matte reaches IoU 0.992 (portrait) and 0.946 (pose). On both
   providers the GPU path matches the CPU path within 1/255.
-- **Next: M2.4**, the tracking engine.
+- **M2.4, tracking engine (2026-12-16).** `createTrackingEngine` (`src/tracking/tracking_engine.cpp`)
+  and the pure-CPU scheduler `Tracker` (`tracker.h`). The output engine has a frame tap, which the
+  pipeline points at `submit()`. `EngineStatus::tracking` reports state, provider, rate and latency.
+  - The output thread publishes the last result (matte drawn first) and preprocesses the next crops
+    only while the tracking thread is idle. With one run in flight, the double-buffered GPU outputs
+    are always read in time.
+  - Detectors run only while a part is lost. Crops follow the previous run's landmarks. Up to two
+    hands; the palm detector runs every third run while one hand is tracked.
+  - On the RTX 4070 with TensorRT-RTX, all parts on: 30 Hz, 5–9 ms of inference per run, 30 ms from
+    capture to publication. Models load in 4.6 s with a warm TensorRT cache (about 20 s cold); the
+    output never waits for them.
+- **Next: M2.5**, gestures.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late

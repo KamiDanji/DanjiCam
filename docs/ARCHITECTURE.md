@@ -102,11 +102,12 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
 
 ### 4.4 Tracking (`danji::tracking`) — FR-09
 - Responsibility: produce a timestamped `TrackingResult` (body, face, hands, expressions, segmentation mask) for a camera frame.
-- Interface: `ITrackingEngine::submit(frame)` (non-blocking, latest-wins) and `latest()`, which returns `shared_ptr<const TrackingResult>`.
+- Interface: `ITrackingEngine::submit(frame)` (output thread, non-blocking, latest-wins) and `latest()`, which returns `shared_ptr<const TrackingResult>`. Contract: `docs/api/tracking.md`.
+- Hand-off (M2 plan, decision 3): the output thread calls `submit` every tick with the Clean frame. When the tracking thread is idle, the output thread publishes its last result (drawing the matte from the segmenter's GPU output) and preprocesses the crops the tracker planned into the models' input textures, then signals the input fence. The tracking thread runs the models, decodes, updates the tracker and plans the next crops. One run is in flight at a time.
 - Internals (private to `src/tracking`): an inference backend adapter wrapping ONNX Runtime from Windows ML: TensorRT-RTX, falling back to DirectML (ADR-0006; models **[PENDING P6]**). Preprocessing runs on the GPU: crop, resize and normalize into a shared D3D11 `R32_FLOAT` texture holding the NHWC tensor. A shared fence hands it to the EP, followed by one GPU copy into the EP's tensor: CUDA external memory for TensorRT-RTX, or D3D12 `CopyTextureRegion` on DirectML's queue (P5b). No CPU round trip, and post-processing (decoding, ROI tracking, temporal smoothing with a One-Euro filter).
 - Model output uses canonical Danji types (`BodyJoint` enum, 21-point hand, `Expression` enum). Model-specific layouts are mapped inside adapters, so the rest of the system does not depend on which model wins (TECHNOLOGY_EVALUATION §6).
 - Rate: decoupled from rendering. Typical rates: body 30 Hz, hands 30 Hz on ROI crops, face 30 Hz on an ROI crop, segmentation 30 Hz.
-- Thread: its own inference thread or threads. Results are published through `LatestValue`.
+- Thread: one tracking thread, which also loads the models (TensorRT-RTX builds cached in `%LOCALAPPDATA%\DanjiCam\trt-cache`). Results are published through `LatestValue` by the output thread.
 - Failure: inference errors produce an empty result flagged `degraded`. Effects that depend on tracking fade out, and the output never stalls.
 
 ### 4.5 Gesture (`danji::gesture`) — FR-10, FR-12
@@ -174,8 +175,9 @@ sequenceDiagram
     participant Out as Sinks (vcam, preview)
     Cap->>O: LatestValue<GpuFramePtr> {id, t_capture}
     Cap->>C: (same LatestValue)
-    Cap->>Trk: submit(frame) (latest-wins)
-    Trk-->>C: LatestValue<TrackingResult>
+    O->>Trk: submit(Clean) tap: preprocess crops, signal input fence (latest-wins)
+    Trk-->>O: finished run (CPU landmarks + GPU logits)
+    O-->>C: LatestValue<TrackingResult> (matte drawn on the immediate context)
     O-->>C: tick event (next t_out)
     C->>C: record compose(frame, tracking@t_out) on deferred context [idle while Clean selected]
     C-->>O: LatestValue<ProcessedPackage> {command list, target, t_out}
@@ -189,9 +191,9 @@ sequenceDiagram
 | UI (Qt main) | none | UI, editor | Qt event loop only |
 | Hotkey | none | `RegisterHotKey` message loop → `OutputRouter::setSource` | no |
 | Capture | "Capture" | MF callbacks, MJPEG decode handoff, upload/convert submit | no |
-| Tracking (1..n) | "Capture" (lower priority) | Inference | waits on inference only |
+| Tracking | none | Model loading, inference (waits for the input fence on the provider's queue), decoding, scheduling | waits on inference and for the next job only |
 | Compose | "Playback" (lower priority than Output) | Records composition and effects into its own deferred context | waits on the output tick event only |
-| Output | "Playback" | Clean conversion, executing Processed command lists, routing, NV12 conversion, sink push | waits on the 60 Hz waitable timer only. **Never waits on the compose thread.** |
+| Output | "Playback" | Clean conversion, tracking preprocessing and matte, executing Processed command lists, routing, NV12 conversion, sink push | waits on the 60 Hz waitable timer only. **Never waits on the compose thread.** |
 
 - **Why compose has its own thread:** if composition ran on the output thread, a compositor or effect that stalls, deadlocks or loops on the CPU would also stop Clean output, and the emergency toggle (EM-02) could not take effect. With the split, the output thread only ever *consumes* finished Processed packages and never calls into the compositor or effects.
 - **Clock:** the output thread is driven by a high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) at the output rate. It is **not** driven by camera arrival. When no new camera frame has arrived (2160p30 mode, or a camera hiccup), the latest frame is reused and effects still advance with output time.

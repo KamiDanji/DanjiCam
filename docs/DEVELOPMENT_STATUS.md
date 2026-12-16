@@ -8,9 +8,10 @@ _Last updated: 2026-12-16_
 |---|---|
 | M2.1 Inference runtime | Done (PR #37). TensorRT-RTX, then DirectML, then CPU. The D3D11 interop gives bit-identical outputs on all 7 image models, at 0.4–2.2 ms p50 on the RTX 4070 |
 | M2.2 Model pipeline | Done (PR #37). `tools/models`; release `models-v1`, fetched pinned by SHA-256 |
-| M2.3a Decoders | Done (in review). Detection, ROI rules, face/pose/hand/blendshape decoding, One-Euro smoothing. MediaPipe parity: face 0.8 px, pose 1.6 px median |
-| M2.3b Segmentation matte | Done (in review). GPU-resident logits (double-buffered, output fence) to an R8 matte; MediaPipe IoU 0.99/0.95 |
-| M2.4–M2.7 | Not started |
+| M2.3a Decoders | Done (PR #40). Detection, ROI rules, face/pose/hand/blendshape decoding, One-Euro smoothing. MediaPipe parity: face 0.8 px, pose 1.6 px median |
+| M2.3b Segmentation matte | Done (PR #41). GPU-resident logits (double-buffered, output fence) to an R8 matte; MediaPipe IoU 0.99/0.95 |
+| M2.4 Tracking engine | Done (in review). Tracking thread fed by the output thread's frame tap; detectors only on loss; 30 Hz, 5–9 ms inference, 30 ms capture-to-result on the RTX 4070 |
+| M2.5–M2.7 | Not started |
 
 | Item | Status |
 |---|---|
