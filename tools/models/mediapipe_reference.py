@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import mediapipe as mp
+import numpy as np
 from mediapipe.tasks import python as mpt
 from mediapipe.tasks.python import vision
 
@@ -45,6 +46,16 @@ def main() -> None:
         {"label": h[0].category_name, "score": h[0].score, "landmarks": points(lm)}
         for lm, h in zip(r.hand_landmarks, r.handedness)
     ]
+    # Person matte: 1 - P(background) from the multiclass segmenter, saved as PGM.
+    seg_model = tasks / "selfie_multiclass_256x256.tflite"
+    if seg_model.exists():
+        seg = vision.ImageSegmenter.create_from_options(vision.ImageSegmenterOptions(
+            base_options=mpt.BaseOptions(model_asset_path=str(seg_model)), output_confidence_masks=True))
+        bg = seg.segment(image).confidence_masks[0].numpy_view()
+        person = (np.clip(1.0 - bg, 0, 1) * 255 + 0.5).astype(np.uint8)
+        pgm = Path(str(out) + ".matte.pgm")
+        pgm.write_bytes(f"P5\n{person.shape[1]} {person.shape[0]}\n255\n".encode() + person.tobytes())
+        result["matte"] = str(pgm)
     out.write_text(json.dumps(result, indent=1))
 
 

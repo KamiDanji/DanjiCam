@@ -54,6 +54,16 @@ def main() -> int:
         print(f"  {r['label']} vs ours {best['label']}: {stats(best['landmarks'], r['landmarks'], w, h)}"
               f"  (one model pixel = {best['detectionRoi'][2] / 224:.2f} image px)")
         ok &= best["label"] == r["label"]
+    if "matte" in ours and "matte" in ref:
+        # Needs numpy and Pillow (the MediaPipe venv has both).
+        import numpy as np
+        from PIL import Image
+        a = np.asarray(Image.open(ours["matte"]), np.float32) / 255
+        b = np.asarray(Image.open(ref["matte"]).resize(a.shape[::-1], Image.BILINEAR), np.float32) / 255
+        inter = np.logical_and(a > 0.5, b > 0.5).sum()
+        union = np.logical_or(a > 0.5, b > 0.5).sum() or 1
+        print(f"matte: mean |diff| {np.abs(a - b).mean():.4f}, IoU at 0.5 {inter / union:.4f}, "
+              f"person {100 * (a > 0.5).mean():.1f}% (MediaPipe {100 * (b > 0.5).mean():.1f}%)")
     return 0 if ok else 1
 
 
