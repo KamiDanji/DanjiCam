@@ -59,6 +59,11 @@ public:
     // not block. The tracking engine's submit() (M2.4). Before start() only.
     using FrameTap = std::function<void(const gpu::GpuFramePtr& clean)>;
     void setFrameTap(FrameTap tap);
+    // Any thread, never blocks: the output thread runs the frame tap once more
+    // before its next tick (with the same Clean frame), without emitting a frame.
+    // Tracking calls it when a run finishes, so the result is published at once
+    // instead of at the next tick. Safe to call after stop(), until destruction.
+    void wake() noexcept;
     Result<void> start();
     void stop() noexcept;  // no sink is called after it returns; safe to call twice
 

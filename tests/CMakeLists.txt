@@ -109,6 +109,14 @@ target_compile_definitions(danji_tracking_hardware_tests PRIVATE
     DANJI_PARITY_IMAGES="${PROJECT_SOURCE_DIR}/out/parity/images")
 danji_deploy_tracking_runtime(danji_tracking_hardware_tests)
 
+# Its own executable: it replaces operator new to count the output thread's allocations.
+danji_add_test(danji_tracking_steady_hardware_tests hardware
+    SOURCES hardware/tracking/tracking_steady_state_test.cpp
+    LINK danji::tracking danji::output windowscodecs)
+target_compile_definitions(danji_tracking_steady_hardware_tests PRIVATE
+    DANJI_PARITY_IMAGES="${PROJECT_SOURCE_DIR}/out/parity/images")
+danji_deploy_tracking_runtime(danji_tracking_steady_hardware_tests)
+
 danji_add_test(danji_vfx_unit_tests unit
     SOURCES
         unit/vfx/effect_registry_test.cpp

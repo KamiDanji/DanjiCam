@@ -27,6 +27,7 @@
 #include <ShlObj.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <mutex>
@@ -196,10 +197,20 @@ private:
         const bool      degraded = result->degraded;
         latest_.store(std::move(result));
 
+        latencies_[publishedInWindow_ % latencies_.size()] = latency;
         ++publishedInWindow_;
         std::lock_guard lock(statusMutex_);
         if (now - rateWindowStart_ >= 1s) {
             status_.rateHz = static_cast<float>(publishedInWindow_) / seconds(now - rateWindowStart_);
+            // p95 over the window (the last 64 results at most); no allocation.
+            const std::size_t n = std::min<std::size_t>(publishedInWindow_, latencies_.size());
+            if (n > 0) {
+                std::array<float, 64> sorted = latencies_;
+                const std::size_t     k = std::min(n - 1, static_cast<std::size_t>(0.95 * static_cast<double>(n)));
+                std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(k),
+                                 sorted.begin() + static_cast<std::ptrdiff_t>(n));
+                status_.latencyP95Ms = sorted[k];
+            }
             publishedInWindow_ = 0;
             rateWindowStart_ = now;
         }
@@ -234,7 +245,9 @@ private:
 
     Result<void> load() {
         const Timestamp start = Clock::now();
-        auto runtime = InferenceRuntime::create(*device_, {.trtCacheDir = options_.trtCacheDir});
+        RuntimeOptions runtimeOptions{.trtCacheDir = options_.trtCacheDir};
+        if (!options_.allowTensorRt) runtimeOptions.preference = {Provider::DirectML};
+        auto runtime = InferenceRuntime::create(*device_, runtimeOptions);
         if (!runtime) return std::unexpected(runtime.error());
         runtime_ = std::move(*runtime);
         for (std::size_t i = 0; i < kStageCount; ++i) {
@@ -286,6 +299,11 @@ private:
             finished_ = std::move(finished);
             tracker_.plan(config_, plan_);
             phase_ = Phase::Waiting;
+            if (options_.onRunFinished) {
+                lock.unlock();
+                options_.onRunFinished();
+                lock.lock();
+            }
         }
         phase_ = Phase::Stopped;
     }
@@ -449,6 +467,7 @@ private:
     FrameId                  lastFrame_{};
     std::optional<Timestamp> lastDispatch_;
     std::uint64_t            publishedInWindow_ = 0;
+    std::array<float, 64>    latencies_{};
     Timestamp                rateWindowStart_{};
     bool                     matteExhaustedLogged_ = false;
 

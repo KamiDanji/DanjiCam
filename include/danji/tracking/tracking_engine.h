@@ -7,6 +7,7 @@
 #include <danji/tracking/tracking_types.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -38,6 +39,7 @@ struct TrackingStatus {
     std::string   provider;          // "TensorRT-RTX" or "DirectML" once loaded
     float         rateHz = 0.f;      // results published per second (last second)
     float         latencyMs = 0.f;   // capture of the analysed frame -> result published
+    float         latencyP95Ms = 0.f;  // the same, 95th percentile over the last second
     float         inferenceMs = 0.f; // one run: every model of the frame and decoding
     bool          degraded = false;  // the last result was degraded
     std::string   lastError;         // the last inference error; empty when none
@@ -70,6 +72,11 @@ public:
 struct TrackingEngineOptions {
     std::filesystem::path modelDir;     // empty: "models" next to the executable
     std::filesystem::path trtCacheDir;  // empty: %LOCALAPPDATA%\DanjiCam\trt-cache
+    bool                  allowTensorRt = true;  // false: DirectML only (tests; a fallback setting)
+    // Called on the tracking thread when a run has finished, so the output thread
+    // can call submit() at once (OutputEngine::wake) rather than at its next tick.
+    // Must not block, and must stay valid until the engine is destroyed.
+    std::function<void()> onRunFinished;
     TrackingConfig        config{};
 };
 
