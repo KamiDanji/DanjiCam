@@ -124,6 +124,44 @@ Rectangle {
                 }
             }
         }
+
+        // AI Tracking engine status pill (M2.4: Off / Loading / Running / Unavailable)
+        Rectangle {
+            visible: root.viewModel.trackingStateText !== "Off"
+            height: 30
+            width: trkRow.implicitWidth + 20
+            radius: Theme.radiusSm
+            color: root.viewModel.trackingStateLevel === "error" ? Theme.dangerSoft
+                   : (root.viewModel.trackingStateLevel === "warn" ? Theme.warningSoft : Theme.bgCard)
+            border.color: root.viewModel.trackingStateLevel === "error" ? Theme.danger
+                          : (root.viewModel.trackingStateLevel === "warn" ? Theme.warning : Theme.border)
+            anchors.verticalCenter: parent.verticalCenter
+
+            Row {
+                id: trkRow
+                anchors.centerIn: parent
+                spacing: 7
+                Rectangle {
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: root.viewModel.trackingStateLevel === "ok" ? Theme.success
+                           : (root.viewModel.trackingStateLevel === "warn" ? Theme.warning
+                           : (root.viewModel.trackingStateLevel === "error" ? Theme.danger : Theme.textMuted))
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: root.viewModel.trackingStateText === "Running"
+                          ? qsTr("Track: %1 · %2 Hz")
+                            .arg(root.viewModel.trackingProvider.length > 0 ? root.viewModel.trackingProvider : "GPU")
+                            .arg(root.viewModel.trackingRateHz.toFixed(0))
+                          : qsTr("Track: %1").arg(root.viewModel.trackingStateText)
+                    color: Theme.textPrimary
+                    font.pixelSize: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
     }
 
     // Right side: Telemetry + Emergency Clean-Camera Output Switch

@@ -58,6 +58,16 @@ class StudioViewModel final : public QObject {
     Q_PROPERTY(bool preferFrameRateSupported READ preferFrameRateSupported NOTIFY statusChanged)
     Q_PROPERTY(bool preferFrameRate READ preferFrameRate NOTIFY statusChanged)
 
+    // Tracking status & telemetry (FR-09, M2.4).
+    Q_PROPERTY(QString trackingStateText READ trackingStateText NOTIFY statusChanged)
+    Q_PROPERTY(QString trackingStateLevel READ trackingStateLevel NOTIFY statusChanged)
+    Q_PROPERTY(QString trackingProvider READ trackingProvider NOTIFY statusChanged)
+    Q_PROPERTY(bool trackingDegraded READ trackingDegraded NOTIFY statusChanged)
+    Q_PROPERTY(QString trackingLastError READ trackingLastError NOTIFY statusChanged)
+    Q_PROPERTY(double trackingRateHz READ trackingRateHz NOTIFY telemetryChanged)
+    Q_PROPERTY(double trackingLatencyMs READ trackingLatencyMs NOTIFY telemetryChanged)
+    Q_PROPERTY(double trackingInferenceMs READ trackingInferenceMs NOTIFY telemetryChanged)
+
     // Disappearance state (FR-12, independent of OutputSource).
     Q_PROPERTY(bool disappeared READ disappeared NOTIFY statusChanged)
     Q_PROPERTY(QString presenceStateText READ presenceStateText NOTIFY statusChanged)
@@ -138,6 +148,15 @@ public:
     [[nodiscard]] QString emergencyHotkeyDisplay() const;
     [[nodiscard]] bool    preferFrameRateSupported() const;
     [[nodiscard]] bool    preferFrameRate() const;
+
+    [[nodiscard]] QString trackingStateText() const;
+    [[nodiscard]] QString trackingStateLevel() const;
+    [[nodiscard]] QString trackingProvider() const { return QString::fromStdString(status_.tracking.provider); }
+    [[nodiscard]] bool    trackingDegraded() const { return status_.tracking.degraded; }
+    [[nodiscard]] QString trackingLastError() const { return QString::fromStdString(status_.tracking.lastError); }
+    [[nodiscard]] double  trackingRateHz() const { return static_cast<double>(status_.tracking.rateHz); }
+    [[nodiscard]] double  trackingLatencyMs() const { return static_cast<double>(status_.tracking.latencyMs); }
+    [[nodiscard]] double  trackingInferenceMs() const { return static_cast<double>(status_.tracking.inferenceMs); }
 
     [[nodiscard]] bool    disappeared() const { return status_.presence == compositor::PresenceState::Disappeared; }
     [[nodiscard]] QString presenceStateText() const;

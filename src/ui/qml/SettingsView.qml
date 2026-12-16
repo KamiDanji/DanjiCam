@@ -235,6 +235,58 @@ Rectangle {
                 }
             }
 
+            // AI Tracking Engine status (FR-09, M2.4)
+            Rectangle {
+                width: parent.width
+                height: trkCol.implicitHeight + 24
+                radius: Theme.radiusMd
+                color: Theme.bgCard
+                border.color: root.viewModel.trackingStateLevel === "error" ? Theme.danger
+                              : (root.viewModel.trackingStateLevel === "warn" ? Theme.warning : Theme.border)
+
+                Column {
+                    id: trkCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+
+                    Text {
+                        text: qsTr("AI Tracking Engine (FR-09 / M2.4)")
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    Text {
+                        text: root.viewModel.trackingStateText === "Running"
+                              ? qsTr("State: %1%2 · Provider: %3 · %4 Hz · Latency: %5 ms · Inference: %6 ms")
+                                .arg(root.viewModel.trackingStateText)
+                                .arg(root.viewModel.trackingDegraded ? " (Degraded)" : "")
+                                .arg(root.viewModel.trackingProvider.length > 0 ? root.viewModel.trackingProvider : "GPU")
+                                .arg(root.viewModel.trackingRateHz.toFixed(1))
+                                .arg(root.viewModel.trackingLatencyMs.toFixed(1))
+                                .arg(root.viewModel.trackingInferenceMs.toFixed(1))
+                              : qsTr("State: %1%2")
+                                .arg(root.viewModel.trackingStateText)
+                                .arg(root.viewModel.trackingProvider.length > 0
+                                     ? (" · Provider: " + root.viewModel.trackingProvider) : "")
+                        color: Theme.textSecondary
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+
+                    Text {
+                        visible: root.viewModel.trackingLastError.length > 0
+                        text: root.viewModel.trackingLastError
+                        color: Theme.danger
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+                }
+            }
+
             // Emergency Clean-Camera Hotkey (EM-03, ADR-0011)
             Rectangle {
                 width: parent.width
