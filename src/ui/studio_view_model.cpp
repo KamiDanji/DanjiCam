@@ -1307,8 +1307,9 @@ QVariantList StudioViewModel::availableGestures() const {
     for (const auto& g : availableGestures_) {
         QVariantMap row;
         row[QStringLiteral("id")]          = QString::fromStdString(g.id.value);
-        row[QStringLiteral("displayName")] = QString::fromStdString(g.displayName);
-        row[QStringLiteral("description")] = QString::fromStdString(g.description);
+        row[QStringLiteral("displayName")]  = QString::fromStdString(g.displayName);
+        row[QStringLiteral("description")]  = QString::fromStdString(g.description);
+        row[QStringLiteral("supportsHold")] = g.supportsHold;
         out.append(row);
     }
     return out;
