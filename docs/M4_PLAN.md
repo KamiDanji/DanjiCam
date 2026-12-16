@@ -63,4 +63,8 @@ contingency, only if one matters).
   copies, bottom-up destinations). Tests through real named objects, plus 200,000 hostile control
   blocks and concurrent rewrites; with the bounds check removed the tests crash, so they do catch
   overruns.
+- **M4.2 media source (2026-12-16).** `danjicam_vcam.dll` rebuilt from the prototype to project
+  rules: new CLSID, the hardened reader, the offline card, BT.709 tagging, static CRT (system DLLs
+  only). In-process tests drive it as the Frame Server does. Registration and the real Frame
+  Server run come with M4.3 and M4.5, when the app can feed it.
 

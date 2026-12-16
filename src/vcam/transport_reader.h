@@ -31,6 +31,10 @@ struct FrameDestination {
     std::size_t    bufferBytes = 0;
 };
 
+// True if `rows` rows of `rowBytes` bytes, starting at dst.scanline0 and `dst.pitch`
+// apart, all lie inside the destination buffer.
+[[nodiscard]] bool destinationFits(const FrameDestination& dst, std::uint32_t rows, std::uint32_t rowBytes) noexcept;
+
 class TransportReader {
 public:
     TransportReader() = default;
