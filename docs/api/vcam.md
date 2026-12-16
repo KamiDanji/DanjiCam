@@ -39,3 +39,23 @@ LocalService, session 0). ADR-0005; the design was proven in P3 (`docs/prototype
   - Slot fields are loaded once into locals and validated before use.
   - Copies are bounded by compile-time constants and by the destination, which may be bottom-up.
 - **Tests:** `tests/unit/vcam/transport_test.cpp` runs 200,000 random and adversarial control blocks, plus a thread that rewrites fields during reads. Guard bytes around the destination must survive. With the bounds check removed, the test process crashes, so the test does detect overruns.
+
+## `danjicam_vcam.dll` (M4.2, `src/vcam/source`)
+- A COM in-process server, CLSID `kSourceClsid` (`include/danji/vcam/virtual_camera_ids.h`), `ThreadingModel=Both`. `DllRegisterServer` writes HKLM, so it needs an elevated caller (M4.5 script).
+- **Object chain:** `Activator` (`IMFActivate`, which the Frame Server CoCreates) → `MediaSource` (`IMFMediaSourceEx`, `IMFGetService`, `IKsControl`) → one `MediaStream` (`IMFMediaStream2`, `IKsControl`).
+- **Media types:**
+  - NV12 at 1080p60, 1080p30 and 720p30, then RGB32 at the same three;
+  - NV12 is tagged BT.709 limited range, which is what the app sends;
+  - `Start` rejects a type that is not on this list.
+- **Camera attributes, set by the app:**
+  - `kSessionAttribute`: the app's session, where the transport lives; the console session if missing;
+  - `kNameSuffixAttribute`: tests only; at most 32 characters of `[A-Za-z0-9._]`.
+- **Delivery:**
+  - while the app is live, each sample waits for the app's next frame, up to 2 periods, then repeats the newest one;
+  - otherwise the source paces the offline card ("Danji Cam is not running", drawn with GDI once per format) at the negotiated rate;
+  - frames still in the old format during a switch show the offline card.
+- **Runtime:** built with the static C runtime and without `danji_core`. It imports only system DLLs, so it loads in the Frame Server on machines without the VC++ redistributable.
+- **Logging:** errors and stream start, stop and app changes go to the Application event log, source `DanjiCam`:
+  `Get-WinEvent -LogName Application -MaxEvents 200 | ? ProviderName -eq DanjiCam`.
+- **Tests:** `tests/unit/vcam/source_test.cpp` loads the DLL in-process through `DllGetClassObject` and drives it as the Frame Server does: media types, offline pacing, live frames, format switch, app exit, stop and shutdown.
+
