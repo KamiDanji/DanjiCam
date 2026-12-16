@@ -59,6 +59,7 @@ danji_add_test(danji_output_gpu_tests gpu
     SOURCES
         gpu/output/output_engine_test.cpp
         gpu/output/output_steady_state_test.cpp
+        gpu/output/processed_path_test.cpp
         gpu/output/virtual_camera_sink_test.cpp
     LINK danji::output)
 target_include_directories(danji_output_gpu_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/vcam)  # the source's reader
@@ -132,6 +133,11 @@ target_include_directories(danji_tracking_steady_hardware_tests PRIVATE ${PROJEC
 target_compile_definitions(danji_tracking_steady_hardware_tests PRIVATE
     DANJI_PARITY_IMAGES="${PROJECT_SOURCE_DIR}/out/parity/images")
 danji_deploy_tracking_runtime(danji_tracking_steady_hardware_tests)
+
+danji_add_test(danji_compositor_gpu_tests gpu
+    SOURCES
+        gpu/compositor/compositor_test.cpp
+    LINK danji::compositor)
 
 danji_add_test(danji_vfx_unit_tests unit
     SOURCES

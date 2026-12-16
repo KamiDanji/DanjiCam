@@ -27,11 +27,11 @@ A missing or busy camera is not an error. The output shows the "camera unavailab
 `apps/danjicam` uses the real engine. `--synthetic` keeps the UI's `SyntheticEngineController`.
 
 What M1 does not have yet:
-- `setEmergencyHotkey` and `captureBackgroundPlate` return `Unsupported`, and `emergencyHotkeyRegistered` is false. The hotkey arrives in M4, the plate in M3.
+- `setEmergencyHotkey` and `captureBackgroundPlate` return `Unsupported`, and `emergencyHotkeyRegistered` is false. The hotkey arrives in M4, the plate in M3.4.
 - `availableGestures()` is empty (M2).
-- `triggerEffect`, `requestDisappear` and `requestReappear` do nothing yet (M3).
+- Effects (M3): `setLayerStack` and the gesture actions (toggle layer, set a parameter) reach the output on the next frame; new effects are prepared first on the control thread (shader compilation), so a newly added layer appears once it is ready. `triggerEffect` reaches the layer's effect on the next frame. `requestDisappear` and `requestReappear` do nothing yet (M3.4).
 - The layer stack and gesture mappings are stored and published, so the UI works against them.
-- `outputFault` stays `None`, and `gpuFrameMs` is 0 (M3 and M5).
+- `outputFault` follows the Processed path (`Degraded`, `Latched`; `None` while Clean is selected). `gpuFrameMs` is 0 (M5).
 
 ## Threading and callbacks
 - The engine runs every camera call (`cameras`, `selectCamera`, modes, controls) on its control thread, and the caller waits for the result. Media Foundation therefore sees one MTA thread, whatever the caller's apartment. `status()` returns the last snapshot, refreshed every 250 ms or after a change. `onStatusChanged` fires at the same cadence.

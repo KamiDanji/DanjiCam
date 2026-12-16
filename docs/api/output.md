@@ -21,8 +21,13 @@
   4. Read the router once, push to every sink, `Flush()`.
 - `setFrameTap(tap)` (M2.4), before `start()`: the tap runs on the output thread every tick, may use the immediate context and must not block. The pipeline sets it to the tracking engine's `submit()`.
 - `wake()` (M2 exit), any thread, never blocks: the output thread runs the tap once more before its next tick, with the same Clean frame and without emitting a frame. The tracking engine calls it (through `TrackingEngineOptions::onRunFinished`) when a run finishes, so the result is published at once instead of up to one tick later.
-- Until the compositor exists (M3), Processed has no effect layers: it emits the Clean frame with `effective = requested`.
-- `stats()`: sequence, output fps, late ticks, camera frames uploaded, `cameraAvailable`, effective source.
+- **Processed path (M3.2).** Without `enableProcessed()` (before `start()`), Processed emits the Clean frame (`ProcessedState::Direct`). With it:
+  - each tick on which Processed is selected and the camera is available is offered to the compose thread, which takes it with `waitComposeTick(timeout)` (the newest tick only; older ones are skipped). While Clean is selected no tick is offered, so the compositor is not called (bypass, §7.2);
+  - the compose thread publishes a `ProcessedPackage` (command list, frame, the tick's sequence, and what the commands read) with `publishProcessed`; the newest unexecuted package wins;
+  - at each Processed tick the output thread executes a fresh package on the immediate context and emits its frame. It never waits: a package arrives for a later tick, so Processed is typically one tick behind Clean;
+  - **fault policy (ARCHITECTURE §7.4):** no fresh package repeats the last Processed frame for at most 2 ticks, then emits Clean (`effective = Clean`, `ProcessedState::Degraded`). A package without a frame (compose failed) emits Clean for that tick. After 30 consecutive non-Processed ticks the state is `Latched`: Clean until the user selects Processed again (Clean, then Processed). It changes only `effective`, never the router;
+  - `cancelComposeWaits()` releases waiting compose threads for shutdown; `stop()` calls it.
+- `stats()`: sequence, output fps, late ticks, camera frames uploaded, `cameraAvailable`, effective source, `processed` state, and counts of packages executed, repeats and misses.
 - Sinks are added before `start()`, opened by `start()`, and closed by `stop()`; no sink is called after `stop()` returns.
 
 ## PreviewSink (`preview_sink.h`, M1)

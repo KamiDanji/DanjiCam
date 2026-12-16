@@ -1,4 +1,4 @@
-# M3 — Compositor: effects and disappearance on the output (plan, proposed 2026-12-16)
+# M3 — Compositor: effects and disappearance on the output (plan, approved 2026-12-16)
 
 Goal: the effects the Studio lists (Antigravity's `src/vfx` library) are drawn on the camera in
 real time and appear in the preview and in Discord. Gestures that trigger effects, toggle layers or
@@ -51,3 +51,7 @@ limitation if it shows).
 - Ctrl+Alt+0 shows the clean camera within one frame while effects run; a stalled compositor never
   stops the output.
 - Tests as in M3.5; docs updated (`docs/api/compositor.md`, ARCHITECTURE §5/§8 as built).
+
+## Progress
+- 2026-12-16: plan approved with both recommendations (a "Capture background" button with a 3 s countdown; a 0.5 s dissolve).
+- M3.1–M3.3 in review (PR #66): compositor, compose thread, Processed fault policy, live layers and triggers. Effects compile shaders in `prepare()`, so effects are prepared on the control thread before a layer snapshot reaches the compose thread.
