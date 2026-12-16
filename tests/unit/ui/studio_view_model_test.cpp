@@ -592,5 +592,27 @@ TEST(StudioViewModelTest, SurfacesM4VirtualCameraStatesAndHints) {
     EXPECT_EQ(vm.virtualCameraStateLevel(), QStringLiteral("idle"));
 }
 
+TEST(StudioViewModelTest, PlateCountdownStartsCancelsAndCaptures) {
+    ScopedTempPath store("danjicam_test_plate_countdown.json");
+    SyntheticEngineController controller;
+    StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"), nullptr,
+                       store.path);
+
+    EXPECT_EQ(vm.plateCountdownSeconds(), 0);
+    EXPECT_FALSE(vm.hasBackgroundPlate());
+
+    vm.startBackgroundPlateCountdown(3);
+    EXPECT_EQ(vm.plateCountdownSeconds(), 3);
+
+    vm.cancelBackgroundPlateCountdown();
+    EXPECT_EQ(vm.plateCountdownSeconds(), 0);
+    EXPECT_FALSE(vm.hasBackgroundPlate());
+
+    vm.startBackgroundPlateCountdown(3);
+    vm.captureBackgroundPlate();
+    EXPECT_EQ(vm.plateCountdownSeconds(), 0);
+    EXPECT_TRUE(vm.hasBackgroundPlate());
+}
+
 }  // namespace
 }  // namespace danji::ui
