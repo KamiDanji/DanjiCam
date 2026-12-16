@@ -418,7 +418,8 @@ QVariantList StudioViewModel::selectedLayerParams() const {
 
         const auto it = layer->params.find(spec.id);
         const vfx::ParamValue& currentVal = (it != layer->params.end()) ? it->second : spec.defaultValue;
-        row[QStringLiteral("value")] = paramValueToVariant(currentVal, spec.hint);
+        row[QStringLiteral("value")]        = paramValueToVariant(currentVal, spec.hint);
+        row[QStringLiteral("defaultValue")] = paramValueToVariant(spec.defaultValue, spec.hint);
         out.append(row);
     }
     return out;

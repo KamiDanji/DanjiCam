@@ -4,6 +4,11 @@ Rectangle {
     id: root
     required property var viewModel
 
+    function focusSearch() {
+        searchInput.forceActiveFocus()
+        searchInput.selectAll()
+    }
+
     height: 196
     radius: Theme.radiusLg
     color: Theme.bgPanel
@@ -73,7 +78,7 @@ Rectangle {
                     id: searchInput
                     anchors.fill: parent
                     anchors.leftMargin: 10
-                    anchors.rightMargin: 10
+                    anchors.rightMargin: 24
                     verticalAlignment: TextInput.AlignVCenter
                     color: Theme.textPrimary
                     font.pixelSize: 11
@@ -83,10 +88,31 @@ Rectangle {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Filter effects...")
+                        text: qsTr("Filter effects (Ctrl+F)...")
                         color: Theme.textMuted
                         font.pixelSize: 11
                         visible: searchInput.text.length === 0
+                    }
+                }
+
+                Text {
+                    visible: searchInput.text.length > 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "x"
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                    font.bold: true
+
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.viewModel.searchQuery = ""
+                            searchInput.text = ""
+                        }
                     }
                 }
             }
