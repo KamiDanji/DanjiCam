@@ -5,8 +5,14 @@
 // caller waits for the result, so every Media Foundation call happens on one
 // MTA thread whatever apartment the caller is in. Frames go from the capture
 // thread straight to OutputEngine::submitCameraFrame.
+//
+// Effects (M3): the compose thread takes each output tick on which Processed is
+// selected, runs the compositor into its deferred context and publishes the
+// command list to the output thread, which never waits for it (ARCHITECTURE §5).
 #include <danji/app/engine.h>
 #include <danji/capture/device_watcher.h>
+#include <danji/compositor/compositor.h>
+#include <danji/core/latest_value.h>
 #include <danji/core/log.h>
 #include <danji/output/output_engine.h>
 #include <danji/output/preview_sink.h>
@@ -89,6 +95,9 @@ public:
         }
         queueCv_.notify_all();
         if (control_.joinable()) control_.join();  // closes the camera on its own thread
+        composeRunning_ = false;
+        if (output_) output_->cancelComposeWaits();
+        if (compose_.joinable()) compose_.join();  // uses output_, tracking_ and compositor_
         if (output_) output_->stop();  // no submit() to tracking after this
         tracking_.reset();             // before output_: a finishing run calls output_->wake()
         output_.reset();
@@ -127,7 +136,17 @@ public:
         } else {
             log::info("engine: tracking off{}", options_.tracking ? " on a software adapter" : "");
         }
+        auto compositor = compositor::createCompositor(*device_, registry_, {.outputSize = options_.output.size});
+        if (!compositor) return std::unexpected(compositor.error());
+        compositor_ = std::move(*compositor);
+        if (const HRESULT hr = device_->device().CreateDeferredContext3(0, &composeContext_); FAILED(hr)) {
+            return makeHResultError(hr, "compose deferred context");
+        }
+        layersLive_.store(std::make_shared<const vfx::LayerStack>());
+        output_->enableProcessed();
         if (auto started = output_->start(); !started) return std::unexpected(started.error());
+        composeRunning_ = true;
+        compose_ = std::thread([this] { composeLoop(); });
 
         control_   = std::thread([this] { controlLoop(); });
         controlId_ = control_.get_id();
@@ -231,18 +250,29 @@ public:
     void setLayerStack(vfx::LayerStack stack) override {
         {
             std::scoped_lock lock(stateMutex_);
-            layerStack_ = stack;
+            layerStack_ = std::move(stack);
         }
-        post([this, stack = std::move(stack)] { layerSubs_.invoke(stack); });
+        post([this] { publishLayers(); });
+    }
+
+    // Control thread: prepares effects for new layers (compiles shaders, so not on
+    // the compose thread), then hands the current stack to the compose thread.
+    void publishLayers() {
+        vfx::LayerStack stack;
+        {
+            std::scoped_lock lock(stateMutex_);
+            stack = layerStack_;
+        }
+        compositor_->prepareLayers(stack);
+        layersLive_.store(std::make_shared<const vfx::LayerStack>(stack));
+        layerSubs_.invoke(stack);
     }
 
     Subscription onLayerStackChanged(std::function<void(const vfx::LayerStack&)> callback) override {
         return layerSubs_.add(std::move(callback));
     }
 
-    void triggerEffect(const std::string& layerId) override {
-        log::debug("engine: trigger '{}' ignored until the compositor (M3)", layerId);
-    }
+    void triggerEffect(const std::string& layerId) override { compositor_->trigger(layerId); }
 
     // ---- Gestures (M2) ----
     std::vector<gesture::GestureDescriptor> availableGestures() const override { return gesture::builtinGestures(); }
@@ -403,9 +433,8 @@ private:
                         } else {
                             it->params[a.param] = a.value;
                         }
-                        stack = layerStack_;
                     }
-                    layerSubs_.invoke(stack);
+                    publishLayers();
                 } else if constexpr (std::is_same_v<A, gesture::Disappear>) {
                     requestDisappear();
                 } else if constexpr (std::is_same_v<A, gesture::Reappear>) {
@@ -578,6 +607,40 @@ private:
         log::warn("engine: virtual camera: {}", camera.error().message);
     }
 
+    void composeLoop() {
+        ::SetThreadDescription(::GetCurrentThread(), L"Danji compose");
+        while (composeRunning_.load(std::memory_order_acquire)) {
+            auto tick = output_->waitComposeTick(std::chrono::milliseconds{100});
+            if (!tick) continue;
+            compositor::CompositorInput in;
+            in.camera = tick->clean;
+            in.tracking = tracking_ ? tracking_->latest() : nullptr;
+            in.layers = layersLive_.load();
+            in.outputTime = tick->outputTime;
+            in.context = composeContext_.Get();
+            output::ProcessedPackage package;
+            package.sequence = tick->sequence;
+            try {
+                auto frame = compositor_->compose(in);
+                if (frame) {
+                    package.frame = std::move(*frame);
+                } else if (composeErrors_++ % 600 == 0) {
+                    log::warn("engine: compose failed: {}", frame.error().message);
+                }
+            } catch (const std::exception& e) {
+                package.frame.reset();
+                if (composeErrors_++ % 600 == 0) log::error("engine: compose threw: {}", e.what());
+            }
+            if (const HRESULT hr = composeContext_->FinishCommandList(FALSE, &package.commands); FAILED(hr)) {
+                log::error("engine: compose command list: 0x{:08X}", static_cast<unsigned>(hr));
+                package.frame.reset();
+            }
+            package.source = std::move(in.camera);
+            package.keepAlive = std::move(in.tracking);  // the matte the commands read
+            output_->publishProcessed(std::move(package));
+        }
+    }
+
     void publishStatus() {
         statusDirty_ = false;
         const auto stats = output_->stats();
@@ -593,7 +656,10 @@ private:
             detail::droppedFrames(delivered_.load(std::memory_order_relaxed), stats.cameraFrames);
         s.requestedSource = router_.source();
         s.effectiveSource = stats.effectiveSource;
-        s.outputFault     = OutputFault::None;
+        s.outputFault     = stats.processed == output::ProcessedState::Latched    ? OutputFault::Latched
+                            : stats.processed == output::ProcessedState::Degraded ? OutputFault::Degraded
+                                                                                  : OutputFault::None;
+        if (s.requestedSource == output::OutputSource::Clean) s.outputFault = OutputFault::None;
         s.outputFps       = stats.outputFps;
         s.tracking        = tracking_ ? tracking_->status() : tracking::TrackingStatus{};
         {
@@ -614,8 +680,11 @@ private:
         if (const auto now = steady_clock::now(); now >= nextStatsLog_) {
             nextStatsLog_ = now + std::chrono::seconds{10};
             log::info("engine: camera {} {:.1f} fps, output {:.1f} fps, late ticks {}, dropped {}; "
+                      "effects {} ({} frames, {} repeated, {} missed); "
                       "tracking {:.1f} Hz, {:.1f} ms latency (p95 {:.1f}), {:.1f} ms inference; virtual camera {}",
                       statusName(s.camera), s.captureFps, s.outputFps, stats.lateTicks, s.droppedFrames,
+                      s.outputFault == OutputFault::None ? "ok" : s.outputFault == OutputFault::Degraded ? "degraded" : "latched",
+                      stats.processedPackages, stats.processedRepeats, stats.processedMisses,
                       s.tracking.rateHz, s.tracking.latencyMs, s.tracking.latencyP95Ms, s.tracking.inferenceMs,
                       s.virtualCamera == VirtualCameraState::Streaming ? s.virtualCameraFormat
                       : s.virtualCamera == VirtualCameraState::Idle    ? std::string("idle")
@@ -636,6 +705,13 @@ private:
     std::unique_ptr<tracking::ITrackingEngine> tracking_;  // fed by output_'s frame tap
     std::unique_ptr<output::VirtualCameraSink> vcamSink_;   // fed by output_
     std::unique_ptr<vcam::VirtualCamera>       virtualCamera_;  // control thread
+
+    // Effects (M3). The compositor's compose() and the deferred context belong to compose_.
+    std::unique_ptr<compositor::Compositor>    compositor_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext3> composeContext_;
+    LatestValue<vfx::LayerStack>               layersLive_;  // published by the control thread
+    std::thread                                compose_;
+    std::atomic<bool>                          composeRunning_{false};
     VirtualCameraState                         vcamState_ = VirtualCameraState::Off;  // stateMutex_
     std::string                                vcamError_;                             // stateMutex_
 
@@ -664,6 +740,7 @@ private:
     static constexpr std::chrono::milliseconds      kGesturePoll{10};
 
     std::atomic<std::uint64_t> delivered_{0};  // camera frames received (capture thread)
+    std::uint64_t              composeErrors_ = 0;  // compose thread
 
     // Shared with the UI.
     mutable std::mutex                    stateMutex_;
