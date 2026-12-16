@@ -69,6 +69,7 @@ core ← gpu ← capture
 core ← gpu ← tracking ← gesture
 core ← gpu ← tracking ← vfx ← compositor
 core ← gpu ← output              (never → compositor: Clean path independence, §7.2)
+core ← vcam ← output             (the virtual camera sink writes the transport, M4.3)
 app  → all engine libs           ui → app (Qt only here and in apps/)
 vcam → core (transport protocol only), never → gpu/app/ui
 ```
@@ -148,7 +149,7 @@ Each subsystem lists its **responsibility**, **owns**, **inputs/outputs**, **thr
   - validates every field it reads and never trusts the app;
   - emits the offline frame when the app's heartbeat is older than 500 ms or a frame is stale.
   It costs one GPU→CPU NV12 readback in the app (about 3.1 MB per frame, ~187 MB/s at 1080p60), which is *necessary* under the "no unnecessary readbacks" principle. A shared-texture path (NT handles duplicated into the source; the source can open the app process once the app grants LocalService `PROCESS_DUP_HANDLE`) is a later optimization, gated on Frame Server offering the source a D3D11 device (`MF_SA_D3D11_AWARE`).
-- The transport protocol is `tools/prototypes/vcam_proto/transport_protocol.h`, to be moved to `src/vcam/transport_protocol.h` in M4. It is shared by both binaries and has no other dependencies.
+- The transport protocol is `include/danji/vcam/transport_protocol.h` (M4.1; API: `docs/api/vcam.md`). It is shared by both binaries and has no other dependencies. `danji::vcam` holds the writer (used by the engine's `VirtualCameraSink`, so `output → vcam` is allowed) and the reader (used by the DLL).
 
 ### 4.10 Preview and Studio UI (`src/ui`) — FR-03, FR-13. Owner: Antigravity.
 - Qt 6 Quick on the D3D11 RHI backend. The preview is a `QQuickRhiItem` (or a native child HWND swap chain, **[PENDING P7]**) that shows the router's preview texture, shared through an NT handle and a fence.

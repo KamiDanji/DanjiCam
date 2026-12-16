@@ -1,4 +1,4 @@
-# M4 — Virtual camera output (plan, proposed 2026-12-16)
+# M4 — Virtual camera output (plan, approved 2026-12-16)
 
 Goal: "Danji Cam" appears as a camera in Discord (and any Media Foundation or DirectShow-bridged
 app) and shows the engine's output: Processed or Clean, as the router selects, at 1080p60. When the
@@ -56,3 +56,11 @@ contingency, only if one matters).
   with the camera streaming and tracking on.
 - The reader survives the adversarial tests; unit, GPU and hardware tests pass; docs updated
   (ARCHITECTURE §4.9, `docs/api/output.md`, `docs/api/vcam.md`, BUILDING).
+
+## Progress
+- **M4.1 transport (2026-12-16).** `danji::vcam`: protocol, writer (DACL with the user's SID,
+  one producer per session, sequence numbers that survive a restart) and hardened reader (bounded
+  copies, bottom-up destinations). Tests through real named objects, plus 200,000 hostile control
+  blocks and concurrent rewrites; with the bounds check removed the tests crash, so they do catch
+  overruns.
+
