@@ -85,6 +85,23 @@ struct ExtSemWaitParams {
     unsigned int flags;
     unsigned int reserved[16];
 };
+struct ExtSemSignalParams {
+    struct {
+        struct {
+            unsigned long long value;
+        } fence;
+        union {
+            void*              fence;
+            unsigned long long reserved;
+        } nvSciSync;
+        struct {
+            unsigned long long key;
+        } keyedMutex;
+        unsigned int reserved[12];
+    } params;
+    unsigned int flags;
+    unsigned int reserved[16];
+};
 struct Array3DDesc {
     std::size_t  Width, Height, Depth;
     int          Format;
@@ -127,6 +144,7 @@ struct Api {
     CuResult (*importExternalSemaphore)(ExtSemaphore*, const ExtSemHandleDesc*) = nullptr;
     CuResult (*destroyExternalSemaphore)(ExtSemaphore) = nullptr;
     CuResult (*waitExternalSemaphoresAsync)(const ExtSemaphore*, const ExtSemWaitParams*, unsigned, Stream) = nullptr;
+    CuResult (*signalExternalSemaphoresAsync)(const ExtSemaphore*, const ExtSemSignalParams*, unsigned, Stream) = nullptr;
     CuResult (*getMappedMipmappedArray)(MipmappedArray*, ExtMemory, const ExtMemMipmappedArrayDesc*) = nullptr;
     CuResult (*mipmappedArrayGetLevel)(Array*, MipmappedArray, unsigned) = nullptr;
     CuResult (*memAlloc)(DevicePtr*, std::size_t) = nullptr;
@@ -154,6 +172,7 @@ bool loadApi(Api& a) {
            load(m, a.importExternalSemaphore, "cuImportExternalSemaphore") &&
            load(m, a.destroyExternalSemaphore, "cuDestroyExternalSemaphore") &&
            load(m, a.waitExternalSemaphoresAsync, "cuWaitExternalSemaphoresAsync") &&
+           load(m, a.signalExternalSemaphoresAsync, "cuSignalExternalSemaphoresAsync") &&
            load(m, a.getMappedMipmappedArray, "cuExternalMemoryGetMappedMipmappedArray") &&
            load(m, a.mipmappedArrayGetLevel, "cuMipmappedArrayGetLevel") && load(m, a.memAlloc, "cuMemAlloc_v2") &&
            load(m, a.memFree, "cuMemFree_v2") && load(m, a.memcpy2DAsync, "cuMemcpy2DAsync_v2");
@@ -233,12 +252,17 @@ struct InferenceRuntime::Impl {
     Provider        provider = Provider::Cpu;
     Ort::Env        env{nullptr};
 
-    // Shared fence: D3D11 (output thread) signals, the provider's queue waits.
+    // Input fence: D3D11 (output thread) signals, the provider's queue waits.
     ComPtr<ID3D12Device>  d3d12;
     ComPtr<ID3D12Fence>   fence12;
     HANDLE                fenceHandle = nullptr;
     ComPtr<ID3D11Fence>   fence11;
     std::atomic<std::uint64_t> fenceValue{0};
+    // Output fence: the provider's queue signals when GPU outputs are written, D3D11 waits.
+    ComPtr<ID3D12Fence>   outFence12;
+    HANDLE                outFenceHandle = nullptr;
+    ComPtr<ID3D11Fence>   outFence11;
+    std::uint64_t         outFenceValue = 0;  // tracking thread only
 
     // TensorRT-RTX
     cu::Api               cuda;
@@ -246,6 +270,7 @@ struct InferenceRuntime::Impl {
     cu::Context           cudaContext = nullptr;
     cu::Stream            stream = nullptr;
     cu::ExtSemaphore      semaphore = nullptr;
+    cu::ExtSemaphore      outSemaphore = nullptr;
     Ort::ConstEpDevice    trtDevice{nullptr};
 
     // DirectML
@@ -255,9 +280,11 @@ struct InferenceRuntime::Impl {
 
     ~Impl() {
         if (semaphore != nullptr) cuda.destroyExternalSemaphore(semaphore);
+        if (outSemaphore != nullptr) cuda.destroyExternalSemaphore(outSemaphore);
         if (stream != nullptr) cuda.streamDestroy(stream);
         if (cudaContext != nullptr) cuda.primaryCtxRelease(cudaDevice);
         if (fenceHandle != nullptr) ::CloseHandle(fenceHandle);
+        if (outFenceHandle != nullptr) ::CloseHandle(outFenceHandle);
     }
 
     Result<void> createSharedFence() {
@@ -273,16 +300,21 @@ struct InferenceRuntime::Impl {
             FAILED(hr)) {
             return makeHResultError(hr, "D3D12 device");
         }
-        if (const HRESULT hr = d3d12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&fence12)); FAILED(hr)) {
-            return makeHResultError(hr, "shared fence");
-        }
-        if (const HRESULT hr = d3d12->CreateSharedHandle(fence12.Get(), nullptr, GENERIC_ALL, nullptr, &fenceHandle);
-            FAILED(hr)) {
-            return makeHResultError(hr, "shared fence handle");
-        }
-        if (const HRESULT hr = device->device().OpenSharedFence(fenceHandle, IID_PPV_ARGS(&fence11)); FAILED(hr)) {
-            return makeHResultError(hr, "open the shared fence on D3D11");
-        }
+        auto create = [&](ComPtr<ID3D12Fence>& f12, HANDLE& handle, ComPtr<ID3D11Fence>& f11) -> Result<void> {
+            if (const HRESULT hr = d3d12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&f12)); FAILED(hr)) {
+                return makeHResultError(hr, "shared fence");
+            }
+            if (const HRESULT hr = d3d12->CreateSharedHandle(f12.Get(), nullptr, GENERIC_ALL, nullptr, &handle);
+                FAILED(hr)) {
+                return makeHResultError(hr, "shared fence handle");
+            }
+            if (const HRESULT hr = device->device().OpenSharedFence(handle, IID_PPV_ARGS(&f11)); FAILED(hr)) {
+                return makeHResultError(hr, "open the shared fence on D3D11");
+            }
+            return {};
+        };
+        if (auto r = create(fence12, fenceHandle, fence11); !r) return r;
+        if (auto r = create(outFence12, outFenceHandle, outFence11); !r) return r;
         return {};
     }
 
@@ -334,6 +366,10 @@ struct InferenceRuntime::Impl {
         sd.handle.win32.handle = fenceHandle;
         if (const int r = cuda.importExternalSemaphore(&semaphore, &sd); r != 0) {
             return std::unexpected(cudaError(r, "import the shared fence into CUDA"));
+        }
+        sd.handle.win32.handle = outFenceHandle;
+        if (const int r = cuda.importExternalSemaphore(&outSemaphore, &sd); r != 0) {
+            return std::unexpected(cudaError(r, "import the output fence into CUDA"));
         }
         return guarded("register TensorRT-RTX", [&]() -> Result<void> {
             env.RegisterExecutionProviderLibrary(kTrtRtx, std::filesystem::path(path).wstring());
@@ -425,176 +461,11 @@ std::uint64_t InferenceRuntime::signalInputs(ID3D11DeviceContext4& context) {
     return value;
 }
 
+void InferenceRuntime::waitForOutputs(ID3D11DeviceContext4& context, std::uint64_t fence) {
+    if (impl_->outFence11 && fence > 0) context.Wait(impl_->outFence11.Get(), fence);
+}
+
 // ---------------------------------------------------------------- model
-
-struct InferenceModel::Impl {
-    InferenceRuntime::Impl* rt = nullptr;
-    Ort::Session            session{nullptr};
-    TensorInfo              input;
-    std::vector<TensorInfo> outputs;
-    std::vector<std::vector<float>> outputData;
-    std::vector<Ort::Value>         outputValues;
-    std::vector<float>              hostInput;
-    Ort::Value                      hostTensor{nullptr};
-    Ort::Value                      deviceTensor{nullptr};
-
-    // Shared tensor texture: 64 floats per row (preprocess.h).
-    std::uint32_t                     rows = 0;
-    ComPtr<ID3D11Texture2D>           texture;
-    ComPtr<ID3D11UnorderedAccessView> uav;
-    HANDLE                            textureHandle = nullptr;
-
-    // TensorRT-RTX: CUDA view of the texture and a linear device tensor.
-    cu::ExtMemory mem = nullptr;
-    cu::Array     array = nullptr;
-    cu::DevicePtr devicePtr = 0;
-
-    // DirectML: D3D12 view of the texture, a buffer and a recorded copy.
-    ComPtr<ID3D12Resource>            texture12;
-    ComPtr<ID3D12Resource>            buffer12;
-    ComPtr<ID3D12CommandAllocator>    copyAllocator;
-    ComPtr<ID3D12GraphicsCommandList> copyList;
-    void*                             dmlAllocation = nullptr;
-
-    ~Impl() {
-        if (rt != nullptr) {
-            if (dmlAllocation != nullptr && rt->dmlApi != nullptr) rt->dmlApi->FreeGPUAllocation(dmlAllocation);
-            if (devicePtr != 0) rt->cuda.memFree(devicePtr);
-            if (mem != nullptr) rt->cuda.destroyExternalMemory(mem);
-        }
-        if (textureHandle != nullptr) ::CloseHandle(textureHandle);
-    }
-
-    [[nodiscard]] std::size_t paddedBytes() const noexcept {
-        return static_cast<std::size_t>(rows) * kTensorRowFloats * sizeof(float);
-    }
-
-    Result<void> createSharedTexture() {
-        rows = tensorTextureRows(input.elements);
-        D3D11_TEXTURE2D_DESC d{kTensorRowFloats, rows, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
-                               D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, 0,
-                               D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
-        auto& dev = rt->device->device();
-        if (const HRESULT hr = dev.CreateTexture2D(&d, nullptr, &texture); FAILED(hr)) {
-            return makeHResultError(hr, "tensor texture");
-        }
-        if (const HRESULT hr = dev.CreateUnorderedAccessView(texture.Get(), nullptr, &uav); FAILED(hr)) {
-            return makeHResultError(hr, "tensor UAV");
-        }
-        ComPtr<IDXGIResource1> dxgi;
-        texture.As(&dxgi);
-        if (const HRESULT hr = dxgi->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &textureHandle); FAILED(hr)) {
-            return makeHResultError(hr, "tensor texture handle");
-        }
-        return {};
-    }
-
-    Result<void> bindTensorRtRtx() {
-        const D3D12_RESOURCE_DESC td{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, kTensorRowFloats, rows, 1, 1,
-                                     DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN,
-                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
-        const auto info = rt->d3d12->GetResourceAllocationInfo(0, 1, &td);
-        auto& cuda = rt->cuda;
-        cuda.ctxSetCurrent(rt->cudaContext);
-        cu::ExtMemHandleDesc md{};
-        md.type = cu::kExtMemD3D11Resource;
-        md.handle.win32.handle = textureHandle;
-        md.size = info.SizeInBytes;
-        md.flags = cu::kExtMemDedicated;
-        if (const int r = cuda.importExternalMemory(&mem, &md); r != 0) {
-            return std::unexpected(cudaError(r, "import the tensor texture into CUDA"));
-        }
-        cu::ExtMemMipmappedArrayDesc ad{};
-        ad.arrayDesc = {kTensorRowFloats, rows, 0, cu::kFormatFloat, 1, 0};
-        ad.numLevels = 1;
-        cu::MipmappedArray mip = nullptr;
-        if (const int r = cuda.getMappedMipmappedArray(&mip, mem, &ad); r != 0) {
-            return std::unexpected(cudaError(r, "map the tensor texture"));
-        }
-        if (const int r = cuda.mipmappedArrayGetLevel(&array, mip, 0); r != 0) {
-            return std::unexpected(cudaError(r, "tensor texture level"));
-        }
-        if (const int r = cuda.memAlloc(&devicePtr, paddedBytes()); r != 0) {
-            return std::unexpected(cudaError(r, "CUDA tensor"));
-        }
-        return guarded("TensorRT-RTX input", [&]() -> Result<void> {
-            deviceTensor = Ort::Value::CreateTensor(rt->trtDevice.GetMemoryInfo(OrtDeviceMemoryType_DEFAULT),
-                                                    reinterpret_cast<void*>(devicePtr),
-                                                    input.elements * sizeof(float), input.shape.data(),
-                                                    input.shape.size(), ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
-            return {};
-        });
-    }
-
-    Result<void> bindDirectML() {
-        auto& d12 = *rt->d3d12.Get();
-        if (const HRESULT hr = d12.OpenSharedHandle(textureHandle, IID_PPV_ARGS(&texture12)); FAILED(hr)) {
-            return makeHResultError(hr, "open the tensor texture on D3D12");
-        }
-        const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
-                                         D3D12_MEMORY_POOL_UNKNOWN, 0, 0};
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = paddedBytes();
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.SampleDesc = {1, 0};
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (const HRESULT hr = d12.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd,
-                                                           D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                           IID_PPV_ARGS(&buffer12));
-            FAILED(hr)) {
-            return makeHResultError(hr, "DirectML tensor buffer");
-        }
-        if (const HRESULT hr = d12.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&copyAllocator));
-            FAILED(hr)) {
-            return makeHResultError(hr, "copy allocator");
-        }
-        if (const HRESULT hr = d12.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, copyAllocator.Get(), nullptr,
-                                                     IID_PPV_ARGS(&copyList));
-            FAILED(hr)) {
-            return makeHResultError(hr, "copy list");
-        }
-        D3D12_TEXTURE_COPY_LOCATION dst{};
-        dst.pResource = buffer12.Get();
-        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, kTensorRowFloats, rows, 1,
-                                         kTensorRowFloats * sizeof(float)};  // 256 bytes: aligned for every model
-        D3D12_TEXTURE_COPY_LOCATION src{};
-        src.pResource = texture12.Get();
-        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        copyList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition.pResource = buffer12.Get();
-        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        copyList->ResourceBarrier(1, &barrier);
-        if (const HRESULT hr = copyList->Close(); FAILED(hr)) return makeHResultError(hr, "close the copy list");
-        return guarded("DirectML input", [&]() -> Result<void> {
-            Ort::ThrowOnError(rt->dmlApi->CreateGPUAllocationFromD3DResource(buffer12.Get(), &dmlAllocation));
-            const Ort::MemoryInfo dmlMemory("DML", OrtDeviceAllocator, 0, OrtMemTypeDefault);
-            deviceTensor = Ort::Value::CreateTensor(dmlMemory, dmlAllocation, input.elements * sizeof(float),
-                                                    input.shape.data(), input.shape.size(),
-                                                    ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
-            return {};
-        });
-    }
-
-    Result<void> runBound(Ort::Value& in) {
-        return guarded("inference", [&]() -> Result<void> {
-            Ort::IoBinding io(session);
-            io.BindInput(input.name.c_str(), in);
-            for (std::size_t i = 0; i < outputs.size(); ++i) io.BindOutput(outputs[i].name.c_str(), outputValues[i]);
-            session.Run(Ort::RunOptions{nullptr}, io);
-            io.SynchronizeOutputs();
-            return {};
-        });
-    }
-};
 
 namespace {
 
@@ -610,17 +481,300 @@ TensorInfo describe(const std::string& name, const Ort::TypeInfo& type) {
     return t;
 }
 
+constexpr UINT kRowBytes = kTensorRowFloats * sizeof(float);  // 256: aligned for D3D12 copies
+
+// A tensor in a D3D11 texture (64 floats per row) shared with the provider: as a
+// CUDA array for TensorRT-RTX, as a D3D12 texture for DirectML.
+struct SharedTexture {
+    std::uint32_t                     rows = 0;
+    ComPtr<ID3D11Texture2D>           texture;
+    ComPtr<ID3D11UnorderedAccessView> uav;  // inputs: written by the preprocessing shader
+    ComPtr<ID3D11ShaderResourceView>  srv;  // outputs: read by D3D11 passes
+    HANDLE                            handle = nullptr;
+    cu::ExtMemory                     mem = nullptr;
+    cu::Array                         array = nullptr;
+    ComPtr<ID3D12Resource>            texture12;
+};
+
+// The provider's linear copy of a tensor, bound to the session.
+struct DeviceBuffer {
+    cu::DevicePtr          cuda = 0;
+    ComPtr<ID3D12Resource> buffer12;
+    void*                  dmlAllocation = nullptr;
+    Ort::Value             value{nullptr};
+};
+
+// A GPU output: the provider writes `buffer`, which is copied into alternating slots.
+struct GpuOutput {
+    std::size_t                                      index = 0;
+    DeviceBuffer                                     buffer;
+    std::array<SharedTexture, 2>                     slots;
+    std::array<ComPtr<ID3D12CommandAllocator>, 2>    allocators;  // DirectML: one recorded copy per slot
+    std::array<ComPtr<ID3D12GraphicsCommandList>, 2> copies;
+    unsigned                                         next = 0;
+    GpuTensorView                                    last;
+};
+
 }  // namespace
+
+struct InferenceModel::Impl {
+    InferenceRuntime::Impl* rt = nullptr;
+    Ort::Session            session{nullptr};
+    TensorInfo              input;
+    std::vector<TensorInfo> outputs;
+    std::vector<std::vector<float>> outputData;    // CPU outputs
+    std::vector<Ort::Value>         outputValues;  // per output: CPU tensor or the GPU output's buffer
+    std::vector<float>              hostInput;
+    Ort::Value                      hostTensor{nullptr};
+
+    // GPU input: the preprocessing shader writes `inputTexture`, copied into `inputBuffer`.
+    SharedTexture                     inputTexture;
+    DeviceBuffer                      inputBuffer;
+    ComPtr<ID3D12CommandAllocator>    inputAllocator;
+    ComPtr<ID3D12GraphicsCommandList> inputCopy;
+    std::vector<GpuOutput>            gpuOutputs;
+
+    ~Impl() {
+        // Ort values only reference this memory; free it after the session is gone.
+        session = Ort::Session{nullptr};
+        release(inputTexture);
+        release(inputBuffer);
+        for (auto& o : gpuOutputs) {
+            release(o.buffer);
+            for (auto& slot : o.slots) release(slot);
+        }
+    }
+
+    void release(SharedTexture& t) {
+        if (t.mem != nullptr) rt->cuda.destroyExternalMemory(t.mem);
+        if (t.handle != nullptr) ::CloseHandle(t.handle);
+        t = {};
+    }
+    void release(DeviceBuffer& b) {
+        b.value = Ort::Value{nullptr};
+        if (b.dmlAllocation != nullptr && rt->dmlApi != nullptr) rt->dmlApi->FreeGPUAllocation(b.dmlAllocation);
+        if (b.cuda != 0) rt->cuda.memFree(b.cuda);
+        b = {};
+    }
+
+    Result<void> createShared(SharedTexture& t, std::size_t elements, bool forInput) {
+        t.rows = tensorTextureRows(elements);
+        D3D11_TEXTURE2D_DESC d{kTensorRowFloats, t.rows, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                               static_cast<UINT>(D3D11_BIND_SHADER_RESOURCE |
+                                                 (forInput ? D3D11_BIND_UNORDERED_ACCESS : 0)),
+                               0, D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
+        auto& dev = rt->device->device();
+        if (const HRESULT hr = dev.CreateTexture2D(&d, nullptr, &t.texture); FAILED(hr)) {
+            return makeHResultError(hr, "tensor texture");
+        }
+        const HRESULT view = forInput ? dev.CreateUnorderedAccessView(t.texture.Get(), nullptr, &t.uav)
+                                      : dev.CreateShaderResourceView(t.texture.Get(), nullptr, &t.srv);
+        if (FAILED(view)) return makeHResultError(view, "tensor texture view");
+        ComPtr<IDXGIResource1> dxgi;
+        t.texture.As(&dxgi);
+        if (const HRESULT hr = dxgi->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &t.handle); FAILED(hr)) {
+            return makeHResultError(hr, "tensor texture handle");
+        }
+        if (rt->provider == Provider::TensorRtRtx) {
+            const D3D12_RESOURCE_DESC td{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, kTensorRowFloats, t.rows, 1, 1,
+                                         DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+            const auto info = rt->d3d12->GetResourceAllocationInfo(0, 1, &td);
+            auto& cuda = rt->cuda;
+            cuda.ctxSetCurrent(rt->cudaContext);
+            cu::ExtMemHandleDesc md{};
+            md.type = cu::kExtMemD3D11Resource;
+            md.handle.win32.handle = t.handle;
+            md.size = info.SizeInBytes;
+            md.flags = cu::kExtMemDedicated;
+            if (const int r = cuda.importExternalMemory(&t.mem, &md); r != 0) {
+                return std::unexpected(cudaError(r, "import a tensor texture into CUDA"));
+            }
+            cu::ExtMemMipmappedArrayDesc ad{};
+            ad.arrayDesc = {kTensorRowFloats, t.rows, 0, cu::kFormatFloat, 1, 0};
+            ad.numLevels = 1;
+            cu::MipmappedArray mip = nullptr;
+            if (const int r = cuda.getMappedMipmappedArray(&mip, t.mem, &ad); r != 0) {
+                return std::unexpected(cudaError(r, "map a tensor texture"));
+            }
+            if (const int r = cuda.mipmappedArrayGetLevel(&t.array, mip, 0); r != 0) {
+                return std::unexpected(cudaError(r, "tensor texture level"));
+            }
+        } else if (const HRESULT hr = rt->d3d12->OpenSharedHandle(t.handle, IID_PPV_ARGS(&t.texture12)); FAILED(hr)) {
+            return makeHResultError(hr, "open a tensor texture on D3D12");
+        }
+        return {};
+    }
+
+    Result<void> createBuffer(DeviceBuffer& b, const TensorInfo& info) {
+        const std::size_t bytes = static_cast<std::size_t>(tensorTextureRows(info.elements)) * kRowBytes;
+        if (rt->provider == Provider::TensorRtRtx) {
+            rt->cuda.ctxSetCurrent(rt->cudaContext);
+            if (const int r = rt->cuda.memAlloc(&b.cuda, bytes); r != 0) {
+                return std::unexpected(cudaError(r, "CUDA tensor"));
+            }
+        } else {
+            const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                                             D3D12_MEMORY_POOL_UNKNOWN, 0, 0};
+            D3D12_RESOURCE_DESC bd{};
+            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bd.Width = bytes;
+            bd.Height = 1;
+            bd.DepthOrArraySize = 1;
+            bd.MipLevels = 1;
+            bd.SampleDesc = {1, 0};
+            bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            if (const HRESULT hr = rt->d3d12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd,
+                                                                      D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                                      IID_PPV_ARGS(&b.buffer12));
+                FAILED(hr)) {
+                return makeHResultError(hr, "DirectML tensor buffer");
+            }
+        }
+        return guarded("device tensor", [&]() -> Result<void> {
+            if (rt->provider == Provider::TensorRtRtx) {
+                b.value = Ort::Value::CreateTensor(rt->trtDevice.GetMemoryInfo(OrtDeviceMemoryType_DEFAULT),
+                                                   reinterpret_cast<void*>(b.cuda), info.elements * sizeof(float),
+                                                   info.shape.data(), info.shape.size(),
+                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+            } else {
+                Ort::ThrowOnError(rt->dmlApi->CreateGPUAllocationFromD3DResource(b.buffer12.Get(), &b.dmlAllocation));
+                const Ort::MemoryInfo dmlMemory("DML", OrtDeviceAllocator, 0, OrtMemTypeDefault);
+                b.value = Ort::Value::CreateTensor(dmlMemory, b.dmlAllocation, info.elements * sizeof(float),
+                                                   info.shape.data(), info.shape.size(),
+                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+            }
+            return {};
+        });
+    }
+
+    // DirectML: records a copy between a tensor texture and a buffer.
+    Result<void> recordCopy(ComPtr<ID3D12CommandAllocator>& allocator, ComPtr<ID3D12GraphicsCommandList>& list,
+                            const SharedTexture& t, const DeviceBuffer& b, bool toBuffer) {
+        auto& d12 = *rt->d3d12.Get();
+        if (const HRESULT hr = d12.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+            FAILED(hr)) {
+            return makeHResultError(hr, "copy allocator");
+        }
+        if (const HRESULT hr = d12.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                                     IID_PPV_ARGS(&list));
+            FAILED(hr)) {
+            return makeHResultError(hr, "copy list");
+        }
+        D3D12_TEXTURE_COPY_LOCATION buffer{};
+        buffer.pResource = b.buffer12.Get();
+        buffer.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        buffer.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, kTensorRowFloats, t.rows, 1, kRowBytes};
+        D3D12_TEXTURE_COPY_LOCATION texture{};
+        texture.pResource = t.texture12.Get();
+        texture.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        // Both resources start in COMMON (buffers decay to it after every
+        // ExecuteCommandLists) and are promoted to the copy states implicitly.
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        if (toBuffer) {
+            list->CopyTextureRegion(&buffer, 0, 0, 0, &texture, nullptr);
+            barrier.Transition.pResource = b.buffer12.Get();  // DirectML reads it as a UAV
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        } else {
+            list->CopyTextureRegion(&texture, 0, 0, 0, &buffer, nullptr);
+            barrier.Transition.pResource = t.texture12.Get();  // a written texture does not decay: back to COMMON
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+        }
+        list->ResourceBarrier(1, &barrier);
+        if (const HRESULT hr = list->Close(); FAILED(hr)) return makeHResultError(hr, "close a copy list");
+        return {};
+    }
+
+    Result<void> bindGpuInput() {
+        if (auto r = createShared(inputTexture, input.elements, true); !r) return r;
+        if (auto r = createBuffer(inputBuffer, input); !r) return r;
+        if (rt->provider == Provider::DirectML) return recordCopy(inputAllocator, inputCopy, inputTexture, inputBuffer, true);
+        return {};
+    }
+
+    Result<void> bindGpuOutput(std::size_t index) {
+        GpuOutput& o = gpuOutputs.emplace_back();
+        o.index = index;
+        if (auto r = createBuffer(o.buffer, outputs[index]); !r) return r;
+        for (std::size_t k = 0; k < o.slots.size(); ++k) {
+            if (auto r = createShared(o.slots[k], outputs[index].elements, false); !r) return r;
+            if (rt->provider == Provider::DirectML) {
+                if (auto r = recordCopy(o.allocators[k], o.copies[k], o.slots[k], o.buffer, false); !r) return r;
+            }
+        }
+        return {};
+    }
+
+    Result<void> runBound(Ort::Value& in) {
+        return guarded("inference", [&]() -> Result<void> {
+            Ort::IoBinding io(session);
+            io.BindInput(input.name.c_str(), in);
+            for (std::size_t i = 0; i < outputs.size(); ++i) io.BindOutput(outputs[i].name.c_str(), outputValues[i]);
+            session.Run(Ort::RunOptions{nullptr}, io);
+            io.SynchronizeOutputs();
+            return {};
+        });
+    }
+
+    // After a run: copies each GPU output into its next slot and signals the output fence.
+    Result<void> publishGpuOutputs() {
+        if (gpuOutputs.empty()) return {};
+        const std::uint64_t value = ++rt->outFenceValue;
+        for (GpuOutput& o : gpuOutputs) {
+            SharedTexture& slot = o.slots[o.next];
+            if (rt->provider == Provider::TensorRtRtx) {
+                cu::Memcpy2D c{};
+                c.srcMemoryType = cu::kMemoryTypeDevice;
+                c.srcDevice = o.buffer.cuda;
+                c.srcPitch = kRowBytes;
+                c.dstMemoryType = cu::kMemoryTypeArray;
+                c.dstArray = slot.array;
+                c.WidthInBytes = kRowBytes;
+                c.Height = slot.rows;
+                if (const int r = rt->cuda.memcpy2DAsync(&c, rt->stream); r != 0) {
+                    return std::unexpected(cudaError(r, "copy a GPU output"));
+                }
+            } else {
+                ID3D12CommandList* lists[] = {o.copies[o.next].Get()};
+                rt->queue->ExecuteCommandLists(1, lists);
+            }
+            o.last = {slot.srv.Get(), value};
+            o.next ^= 1u;
+        }
+        if (rt->provider == Provider::TensorRtRtx) {
+            cu::ExtSemSignalParams sp{};
+            sp.params.fence.value = value;
+            if (const int r = rt->cuda.signalExternalSemaphoresAsync(&rt->outSemaphore, &sp, 1, rt->stream); r != 0) {
+                return std::unexpected(cudaError(r, "signal the output fence"));
+            }
+        } else if (const HRESULT hr = rt->queue->Signal(rt->outFence12.Get(), value); FAILED(hr)) {
+            return makeHResultError(hr, "signal the output fence");
+        }
+        return {};
+    }
+
+    Result<void> finishRun(Result<void> ran) {
+        if (ran) ran = publishGpuOutputs();
+        if (rt->provider == Provider::TensorRtRtx) rt->cuda.streamSynchronize(rt->stream);
+        return ran;
+    }
+};
 
 InferenceModel::InferenceModel() : impl_(std::make_unique<Impl>()) {}
 InferenceModel::~InferenceModel() = default;
 
 Result<std::unique_ptr<InferenceModel>> InferenceModel::load(InferenceRuntime& runtime,
-                                                             const std::filesystem::path& file) {
+                                                             const std::filesystem::path& file,
+                                                             const ModelOptions& options) {
     std::unique_ptr<InferenceModel> model(new InferenceModel());
     Impl& m = *model->impl_;
     m.rt = &runtime.impl();
     auto& rt = *m.rt;
+    const bool gpu = rt.provider != Provider::Cpu;
 
     auto created = guarded("load model", [&]() -> Result<void> {
         Ort::SessionOptions so;
@@ -653,27 +807,58 @@ Result<std::unique_ptr<InferenceModel>> InferenceModel::load(InferenceRuntime& r
         Ort::AllocatorWithDefaultOptions alloc;
         if (m.session.GetInputCount() != 1) return makeError(ErrorCode::Unsupported, "model must have one input");
         m.input = describe(m.session.GetInputNameAllocated(0, alloc).get(), m.session.GetInputTypeInfo(0));
-        const Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         for (std::size_t i = 0; i < m.session.GetOutputCount(); ++i) {
             m.outputs.push_back(describe(m.session.GetOutputNameAllocated(i, alloc).get(), m.session.GetOutputTypeInfo(i)));
-            auto& data = m.outputData.emplace_back(m.outputs.back().elements);
-            m.outputValues.push_back(Ort::Value::CreateTensor<float>(cpu, data.data(), data.size(),
-                                                                     m.outputs.back().shape.data(),
-                                                                     m.outputs.back().shape.size()));
         }
         m.hostInput.resize(m.input.elements);
+        const Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         m.hostTensor = Ort::Value::CreateTensor<float>(cpu, m.hostInput.data(), m.hostInput.size(),
                                                        m.input.shape.data(), m.input.shape.size());
         return {};
     });
     if (!created) return std::unexpected(created.error());
-    // Image models get a shared tensor texture; others (blendshapes) take CPU input only.
-    if (model->isImageInput() && rt.provider != Provider::Cpu) {
-        if (auto r = m.createSharedTexture(); !r) return std::unexpected(r.error());
-        auto bound = rt.provider == Provider::TensorRtRtx ? m.bindTensorRtRtx() : m.bindDirectML();
-        if (!bound) return std::unexpected(bound.error());
+
+    for (const std::size_t i : options.gpuOutputs) {
+        if (i >= m.outputs.size()) return makeError(ErrorCode::InvalidArgument, "no such model output");
     }
-    log::info("tracking: loaded {} on {}", file.filename().string(), providerName(rt.provider));
+    // Image models get a shared input texture; others (blendshapes) take CPU input only.
+    if (gpu && model->isImageInput()) {
+        if (auto r = m.bindGpuInput(); !r) return std::unexpected(r.error());
+    }
+    if (gpu) {
+        for (const std::size_t i : options.gpuOutputs) {
+            if (auto r = m.bindGpuOutput(i); !r) return std::unexpected(r.error());
+        }
+    }
+    auto bound = guarded("bind outputs", [&]() -> Result<void> {
+        const Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        m.outputData.resize(m.outputs.size());
+        for (std::size_t i = 0; i < m.outputs.size(); ++i) {
+            const auto onGpu = std::ranges::find(m.gpuOutputs, i, &GpuOutput::index);
+            if (onGpu != m.gpuOutputs.end()) {
+                m.outputValues.push_back(Ort::Value{nullptr});  // placeholder, replaced below
+                continue;
+            }
+            auto& data = m.outputData[i];
+            data.resize(m.outputs[i].elements);
+            m.outputValues.push_back(Ort::Value::CreateTensor<float>(cpu, data.data(), data.size(),
+                                                                     m.outputs[i].shape.data(),
+                                                                     m.outputs[i].shape.size()));
+        }
+        return {};
+    });
+    if (!bound) return std::unexpected(bound.error());
+    for (auto& o : m.gpuOutputs) {
+        // The session writes the provider's buffer; IoBinding takes a non-owning view of it.
+        m.outputValues[o.index] = Ort::Value::CreateTensor(o.buffer.value.GetTensorMemoryInfo(),
+                                                           o.buffer.value.GetTensorMutableRawData(),
+                                                           m.outputs[o.index].elements * sizeof(float),
+                                                           m.outputs[o.index].shape.data(),
+                                                           m.outputs[o.index].shape.size(),
+                                                           ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+    }
+    log::info("tracking: loaded {} on {}{}", file.filename().string(), providerName(rt.provider),
+              m.gpuOutputs.empty() ? "" : " (GPU outputs)");
     return model;
 }
 
@@ -686,50 +871,47 @@ Size2D InferenceModel::inputSize() const noexcept {
     return {static_cast<std::uint32_t>(impl_->input.shape[2]), static_cast<std::uint32_t>(impl_->input.shape[1])};
 }
 const std::vector<TensorInfo>& InferenceModel::outputs() const noexcept { return impl_->outputs; }
-ID3D11UnorderedAccessView* InferenceModel::inputUav() const noexcept { return impl_->uav.Get(); }
+ID3D11UnorderedAccessView* InferenceModel::inputUav() const noexcept { return impl_->inputTexture.uav.Get(); }
 
 std::span<const float> InferenceModel::output(std::size_t i) const noexcept {
     return i < impl_->outputData.size() ? std::span<const float>(impl_->outputData[i]) : std::span<const float>{};
 }
 
+GpuTensorView InferenceModel::gpuOutput(std::size_t i) const noexcept {
+    const auto it = std::ranges::find(impl_->gpuOutputs, i, &GpuOutput::index);
+    return it != impl_->gpuOutputs.end() ? it->last : GpuTensorView{};
+}
+
 Result<void> InferenceModel::run(std::uint64_t fenceValue) {
     Impl& m = *impl_;
-    if (!m.deviceTensor) return makeError(ErrorCode::Unsupported, "this model has no GPU input");
+    if (!m.inputBuffer.value) return makeError(ErrorCode::Unsupported, "this model has no GPU input");
     auto& rt = *m.rt;
-    switch (rt.provider) {
-        case Provider::TensorRtRtx: {
-            rt.cuda.ctxSetCurrent(rt.cudaContext);
-            cu::ExtSemWaitParams wp{};
-            wp.params.fence.value = fenceValue;
-            if (const int r = rt.cuda.waitExternalSemaphoresAsync(&rt.semaphore, &wp, 1, rt.stream); r != 0) {
-                return std::unexpected(cudaError(r, "wait for the tensor"));
-            }
-            cu::Memcpy2D c{};
-            c.srcMemoryType = cu::kMemoryTypeArray;
-            c.srcArray = m.array;
-            c.dstMemoryType = cu::kMemoryTypeDevice;
-            c.dstDevice = m.devicePtr;
-            c.dstPitch = kTensorRowFloats * sizeof(float);
-            c.WidthInBytes = kTensorRowFloats * sizeof(float);
-            c.Height = m.rows;
-            if (const int r = rt.cuda.memcpy2DAsync(&c, rt.stream); r != 0) {
-                return std::unexpected(cudaError(r, "copy the tensor"));
-            }
-            auto ran = m.runBound(m.deviceTensor);
-            rt.cuda.streamSynchronize(rt.stream);
-            return ran;
+    if (rt.provider == Provider::TensorRtRtx) {
+        rt.cuda.ctxSetCurrent(rt.cudaContext);
+        cu::ExtSemWaitParams wp{};
+        wp.params.fence.value = fenceValue;
+        if (const int r = rt.cuda.waitExternalSemaphoresAsync(&rt.semaphore, &wp, 1, rt.stream); r != 0) {
+            return std::unexpected(cudaError(r, "wait for the tensor"));
         }
-        case Provider::DirectML: {
-            if (const HRESULT hr = rt.queue->Wait(rt.fence12.Get(), fenceValue); FAILED(hr)) {
-                return makeHResultError(hr, "wait for the tensor");
-            }
-            ID3D12CommandList* lists[] = {m.copyList.Get()};
-            rt.queue->ExecuteCommandLists(1, lists);
-            return m.runBound(m.deviceTensor);
+        cu::Memcpy2D c{};
+        c.srcMemoryType = cu::kMemoryTypeArray;
+        c.srcArray = m.inputTexture.array;
+        c.dstMemoryType = cu::kMemoryTypeDevice;
+        c.dstDevice = m.inputBuffer.cuda;
+        c.dstPitch = kRowBytes;
+        c.WidthInBytes = kRowBytes;
+        c.Height = m.inputTexture.rows;
+        if (const int r = rt.cuda.memcpy2DAsync(&c, rt.stream); r != 0) {
+            return std::unexpected(cudaError(r, "copy the tensor"));
         }
-        case Provider::Cpu: break;
+    } else {
+        if (const HRESULT hr = rt.queue->Wait(rt.fence12.Get(), fenceValue); FAILED(hr)) {
+            return makeHResultError(hr, "wait for the tensor");
+        }
+        ID3D12CommandList* lists[] = {m.inputCopy.Get()};
+        rt.queue->ExecuteCommandLists(1, lists);
     }
-    return makeError(ErrorCode::Unsupported, "GPU input needs TensorRT-RTX or DirectML");
+    return m.finishRun(m.runBound(m.inputBuffer.value));
 }
 
 Result<void> InferenceModel::runHost(std::span<const float> nhwc) {
@@ -737,9 +919,7 @@ Result<void> InferenceModel::runHost(std::span<const float> nhwc) {
     if (nhwc.size() != m.hostInput.size()) return makeError(ErrorCode::InvalidArgument, "input size mismatch");
     std::ranges::copy(nhwc, m.hostInput.begin());
     if (m.rt->provider == Provider::TensorRtRtx) m.rt->cuda.ctxSetCurrent(m.rt->cudaContext);
-    auto ran = m.runBound(m.hostTensor);
-    if (m.rt->provider == Provider::TensorRtRtx) m.rt->cuda.streamSynchronize(m.rt->stream);
-    return ran;
+    return m.finishRun(m.runBound(m.hostTensor));
 }
 
 }  // namespace danji::tracking::detail

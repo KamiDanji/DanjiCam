@@ -1,5 +1,6 @@
 // Tracking on WARP: the preprocessing shader, and every model of set A on the CPU provider.
 #include "inference_runtime.h"
+#include "matte.h"
 #include "preprocess.h"
 
 #include <danji/gpu/gpu_device.h>
@@ -125,6 +126,52 @@ TEST_F(PreprocessTest, RotationAndLetterboxing) {
     const auto flipped = run(*srv.Get(), src, turned, kZeroToOne, tensor);
     EXPECT_NEAR(at(flipped, tensor, 1, 4)[0], 0.f, 1e-3);
     EXPECT_NEAR(at(flipped, tensor, 6, 4)[0], 1.f, 1e-3);
+}
+
+// The matte is 1 - softmax(background) per segmenter pixel, read from the tensor layout.
+TEST_F(PreprocessTest, MatteIsOneMinusBackgroundProbability) {
+    const Size2D size{8, 4};
+    std::vector<float> logits(static_cast<std::size_t>(size.width) * size.height * kSegmenterClasses, 0.f);
+    auto pixel = [&](std::uint32_t x, std::uint32_t y) {
+        return &logits[(static_cast<std::size_t>(y) * size.width + x) * kSegmenterClasses];
+    };
+    pixel(1, 0)[0] = 10.f;                       // confident background
+    pixel(2, 1)[4] = 10.f;                       // confident clothes
+    pixel(7, 3)[0] = 1.f, pixel(7, 3)[3] = 1.f;  // tie between background and face
+    std::vector<float> padded(static_cast<std::size_t>(tensorTextureRows(logits.size())) * kTensorRowFloats);
+    std::ranges::copy(logits, padded.begin());
+    D3D11_TEXTURE2D_DESC td{kTensorRowFloats, tensorTextureRows(logits.size()), 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0},
+                            D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    const D3D11_SUBRESOURCE_DATA init{padded.data(), kTensorRowFloats * sizeof(float), 0};
+    auto& dev = device_->device();
+    ComPtr<ID3D11Texture2D>          tensor, target, staging;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    ComPtr<ID3D11RenderTargetView>   rtv;
+    ASSERT_HRESULT_SUCCEEDED(dev.CreateTexture2D(&td, &init, &tensor));
+    ASSERT_HRESULT_SUCCEEDED(dev.CreateShaderResourceView(tensor.Get(), nullptr, &srv));
+    D3D11_TEXTURE2D_DESC md{size.width, size.height, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                            D3D11_BIND_RENDER_TARGET, 0, 0};
+    ASSERT_HRESULT_SUCCEEDED(dev.CreateTexture2D(&md, nullptr, &target));
+    ASSERT_HRESULT_SUCCEEDED(dev.CreateRenderTargetView(target.Get(), nullptr, &rtv));
+    auto matte = MatteRenderer::create(dev);
+    ASSERT_TRUE(matte.has_value()) << matte.error().message;
+    auto& ctx = device_->immediateContext();
+    (*matte)->render(ctx, *srv.Get(), *rtv.Get(), size);
+    md.Usage = D3D11_USAGE_STAGING, md.BindFlags = 0, md.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ASSERT_HRESULT_SUCCEEDED(dev.CreateTexture2D(&md, nullptr, &staging));
+    ctx.CopyResource(staging.Get(), target.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    ASSERT_HRESULT_SUCCEEDED(ctx.Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m));
+    auto at = [&](std::uint32_t x, std::uint32_t y) {
+        return static_cast<int>(static_cast<const std::uint8_t*>(m.pData)[y * m.RowPitch + x]);
+    };
+    auto expect = [](float pBackground) { return static_cast<int>(std::lround((1.f - pBackground) * 255.f)); };
+    EXPECT_NEAR(at(0, 0), expect(1.f / 6.f), 1);  // all logits equal
+    EXPECT_NEAR(at(1, 0), expect(1.f / (1.f + 5.f * std::exp(-10.f))), 1);
+    EXPECT_NEAR(at(2, 1), expect(1.f / (1.f + std::exp(10.f) + 4.f)), 1);
+    const float e = std::exp(1.f);
+    EXPECT_NEAR(at(7, 3), expect(e / (2.f * e + 4.f)), 1);
+    ctx.Unmap(staging.Get(), 0);
 }
 
 // Every model of set A loads with CPU fallback rules intact and runs on the CPU provider.

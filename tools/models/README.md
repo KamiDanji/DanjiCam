@@ -63,6 +63,10 @@ and `pose` is 1.74 px median; `portrait`'s visible joints come to 1.1 model px.
 
 Hand points scatter by 1–3 model pixels with no systematic offset. That is the model reacting to small resampling differences, not a decoding error.
 
+The matte, compared with MediaPipe's ImageSegmenter (1 − background confidence), on the CPU and through the GPU output path:
+- portrait: mean difference 0.0045, IoU at 0.5 0.992;
+- pose: mean difference 0.0043, IoU at 0.5 0.946 (the person covers 6.8% of the frame, so edge pixels weigh more).
+
 One difference remains. On `portrait`, a half-visible hand scores 0.69 hand presence for us but below 0.5 for MediaPipe, so we report a hand that MediaPipe does not.
 
 ## Publishing a new set

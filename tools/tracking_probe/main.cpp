@@ -9,6 +9,7 @@
 #include "detection.h"
 #include "inference_runtime.h"
 #include "landmarks.h"
+#include "matte.h"
 #include "preprocess.h"
 
 #include <danji/gpu/gpu_device.h>
@@ -117,8 +118,8 @@ struct Probe {
     }
 };
 
-std::unique_ptr<InferenceModel> load(InferenceRuntime& rt, const char* file) {
-    auto m = InferenceModel::load(rt, exeDir() / "models" / file);
+std::unique_ptr<InferenceModel> load(InferenceRuntime& rt, const char* file, const ModelOptions& options = {}) {
+    auto m = InferenceModel::load(rt, exeDir() / "models" / file, options);
     if (!m) fail(m.error().message);
     return std::move(*m);
 }
@@ -259,6 +260,58 @@ int main(int argc, char** argv) {
             std::fputs("}", f);
         }
         std::fputs("]", f);
+    }
+    // ---- Segmentation: the whole frame stretched to 256x256 -> R8 matte (written as PGM).
+    {
+        auto       seg = load(**rt, "selfie_multiclass.onnx", {.gpuOutputs = {0}});
+        const Roi  stretched{.centerX = size.width * 0.5f, .centerY = size.height * 0.5f,
+                             .width = static_cast<float>(size.width), .height = static_cast<float>(size.height)};
+        auto&      dev = (*device)->device();
+        auto&      ctx = (*device)->immediateContext();
+        probe.run(*seg, stretched, kMinusOneToOne, **rt);
+        ComPtr<ID3D11Texture2D>          upload;
+        ComPtr<ID3D11ShaderResourceView> uploadSrv;
+        ID3D11ShaderResourceView*        tensor = nullptr;
+        if (gpuInput) {
+            const GpuTensorView view = seg->gpuOutput(0);
+            (*rt)->waitForOutputs(ctx, view.fence);
+            tensor = view.srv;
+        } else {
+            const auto logits = seg->output(0);
+            std::vector<float> padded(static_cast<std::size_t>(tensorTextureRows(logits.size())) * kTensorRowFloats);
+            std::ranges::copy(logits, padded.begin());
+            D3D11_TEXTURE2D_DESC td{kTensorRowFloats, tensorTextureRows(logits.size()), 1, 1, DXGI_FORMAT_R32_FLOAT,
+                                    {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+            const D3D11_SUBRESOURCE_DATA init{padded.data(), kTensorRowFloats * sizeof(float), 0};
+            dev.CreateTexture2D(&td, &init, &upload);
+            dev.CreateShaderResourceView(upload.Get(), nullptr, &uploadSrv);
+            tensor = uploadSrv.Get();
+        }
+        if (tensor == nullptr) fail("no segmentation output");
+        auto matte = MatteRenderer::create(dev);
+        if (!matte) fail(matte.error().message);
+        D3D11_TEXTURE2D_DESC md{kSegmenterInput.width, kSegmenterInput.height, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0},
+                                D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+        ComPtr<ID3D11Texture2D>        target, staging;
+        ComPtr<ID3D11RenderTargetView> rtv;
+        dev.CreateTexture2D(&md, nullptr, &target);
+        dev.CreateRenderTargetView(target.Get(), nullptr, &rtv);
+        (*matte)->render(ctx, *tensor, *rtv.Get(), kSegmenterInput);
+        md.Usage = D3D11_USAGE_STAGING, md.BindFlags = 0, md.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        dev.CreateTexture2D(&md, nullptr, &staging);
+        ctx.CopyResource(staging.Get(), target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        ctx.Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        const std::string pgm = std::string(argv[2]) + ".matte.pgm";
+        std::FILE*        g = nullptr;
+        if (::fopen_s(&g, pgm.c_str(), "wb") != 0 || g == nullptr) fail("open matte output");
+        std::fprintf(g, "P5\n%u %u\n255\n", kSegmenterInput.width, kSegmenterInput.height);
+        for (std::uint32_t y = 0; y < kSegmenterInput.height; ++y) {
+            std::fwrite(static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch, 1, kSegmenterInput.width, g);
+        }
+        std::fclose(g);
+        ctx.Unmap(staging.Get(), 0);
+        std::fprintf(f, ",\"matte\":\"%s\"", pgm.c_str());
     }
     std::fputs("}\n", f);
     std::fclose(f);

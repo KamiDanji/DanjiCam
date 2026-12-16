@@ -6,8 +6,10 @@ Owner: Claude. Decisions: ADR-0006 (runtime) and ADR-0007 (models; gated on P6).
 
 | File | Role |
 |---|---|
-| `inference_runtime.{h,cpp}` | Windows ML backend (private). Uses TensorRT-RTX from the Windows ML catalog, then DirectML, then the CPU provider (tests). CPU fallback is disabled on GPU providers. Model inputs reach the provider on the GPU through a shared texture and a shared fence (P5b); outputs come back to the CPU. |
-| `preprocess.{h,cpp}` | The ROI maths (rotated crop, letterbox, mapping points back to source pixels) and the D3D11 compute dispatch. Shader: `resources/shaders/tracking/preprocess.hlsl`. |
+| `inference_runtime.{h,cpp}` | Windows ML backend (private). Uses TensorRT-RTX from the Windows ML catalog, then DirectML, then the CPU provider (tests). CPU fallback is disabled on GPU providers. Model inputs reach the provider on the GPU through a shared texture and the input fence (P5b). Outputs come back to the CPU, or stay on the GPU in two alternating shared textures signalled on the output fence. |
+| `detection`, `roi`, `landmarks`, `smoothing` | Set-A decoders (M2.3a): SSD decoding and NMS, MediaPipe's crop rules, landmark projection, head pose, blendshapes, One-Euro smoothing. |
+| `matte.{h,cpp}` | The person matte (R8) from the segmenter's GPU-resident logits. Shader: `resources/shaders/tracking/matte.hlsl`. |
+| `preprocess.{h,cpp}` | The D3D11 compute dispatch that writes a model input from a rotated crop (`roi.h`). Shader: `resources/shaders/tracking/preprocess.hlsl`. |
 
 ## Runtime dependencies
 

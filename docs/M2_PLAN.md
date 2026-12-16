@@ -95,8 +95,17 @@ ARCHITECTURE §4.4 and §5 are updated in M2.4.
   The comparison found three facts used by the pipeline: face presence is a logit, while hand
   presence, handedness and pose presence are probabilities. The mesh rejects a false face
   detection (presence 0.000).
-- **M2.3b, next:** the segmentation matte, kept on the GPU (the model's output bound to a D3D12
-  buffer and turned into an R8 matte), then M2.4.
+- **M2.3b, matte (2026-12-16).** Model outputs can now stay on the GPU:
+  - the provider writes its own buffer and copies it into one of two shared D3D11 textures;
+  - a second shared fence (the output fence) is signalled by the provider and waited on by D3D11;
+  - TensorRT-RTX copies with CUDA and signals the fence from CUDA; DirectML runs a recorded
+    `CopyTextureRegion` on its queue.
+
+  `MatteRenderer` draws the R8 person matte (1 − softmax background) without creating resources per
+  frame. The segmenter sees the whole frame stretched, as MediaPipe's ImageSegmenter does, so matte UV
+  = frame UV. Against MediaPipe the matte reaches IoU 0.992 (portrait) and 0.946 (pose). On both
+  providers the GPU path matches the CPU path within 1/255.
+- **Next: M2.4**, the tracking engine.
 
 ## Exit criteria
 - The live Brio is tracked at ≥ 30 Hz on the RTX 4070. Output stays at 60.0 fps with 0 late
