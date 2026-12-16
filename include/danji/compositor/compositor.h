@@ -40,7 +40,9 @@ public:
     // the fault policy (ARCHITECTURE §7.4).
     [[nodiscard]] virtual Result<gpu::GpuFramePtr> compose(const CompositorInput& input) = 0;
 
-    // Thread-safe: latch a request that the next compose() applies.
+    // Thread-safe: latch a request that the next compose() applies. Disappearing
+    // needs a background plate; without one the request is ignored (logged).
+    // A request in the middle of a transition reverses it from where it is.
     virtual void requestDisappear() noexcept = 0;
     virtual void requestReappear() noexcept = 0;
     [[nodiscard]] virtual PresenceState presence() const noexcept = 0;  // thread-safe
@@ -56,14 +58,17 @@ public:
     // (EffectRenderContext::triggerGeneration, timeSinceTrigger).
     virtual void trigger(std::string_view layerId) = 0;
 
-    // Background plate for disappearance: capture now from the current camera frame
-    // (user out of frame), or clear.
-    virtual Result<void> captureBackgroundPlate(const gpu::GpuFramePtr& camera) = 0;
-    virtual void clearBackgroundPlate() = 0;
+    // Background plate for disappearance (thread-safe latches). capture: the next
+    // compose() copies its camera frame into the plate (the user is out of view).
+    // clear: drops the plate; a user who is gone reappears at once.
+    virtual void captureBackgroundPlate() noexcept = 0;
+    virtual void clearBackgroundPlate() noexcept = 0;
+    [[nodiscard]] virtual bool hasBackgroundPlate() const noexcept = 0;  // thread-safe
 };
 
 struct CompositorOptions {
-    Size2D outputSize{1920, 1080};
+    Size2D   outputSize{1920, 1080};
+    Duration transition = std::chrono::milliseconds(500);  // the disappear / reappear dissolve
 };
 
 // The compositor (M3.1). Effects come from `registry`, which must outlive it.

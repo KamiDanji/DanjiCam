@@ -62,7 +62,7 @@ protected:
         ASSERT_TRUE(c.has_value()) << c.error().message;
         compositor_ = std::move(*c);
         ASSERT_HRESULT_SUCCEEDED(device_->device().CreateDeferredContext3(0, &deferred_));
-        pool_ = std::make_unique<gpu::TexturePool>(device_->device(), 2);
+        pool_ = std::make_unique<gpu::TexturePool>(device_->device(), 3);
         auto cam = pool_->acquire({kSize, gpu::PixelFormat::RGBA16F}, FrameId{7}, Clock::now());
         ASSERT_TRUE(cam.has_value());
         const float grey[4] = {0.2f, 0.2f, 0.2f, 1.f};
@@ -106,7 +106,8 @@ protected:
         return out ? *out : nullptr;
     }
 
-    Color pixel(const gpu::GpuFrame& frame) {
+    Color pixel(const gpu::GpuFrame& frame) { return pixelAt(frame, kSize.width / 2); }
+    Color pixelAt(const gpu::GpuFrame& frame, std::uint32_t x) {
         D3D11_TEXTURE2D_DESC desc{};
         frame.texture->GetDesc(&desc);
         desc.Usage = D3D11_USAGE_STAGING;
@@ -119,7 +120,7 @@ protected:
         ctx.CopyResource(staging.Get(), frame.texture.Get());
         D3D11_MAPPED_SUBRESOURCE m{};
         EXPECT_HRESULT_SUCCEEDED(ctx.Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m));
-        const auto* h = static_cast<const DirectX::PackedVector::HALF*>(m.pData) + (kSize.height / 2) * (m.RowPitch / 2) + kSize.width / 2 * 4;
+        const auto* h = static_cast<const DirectX::PackedVector::HALF*>(m.pData) + (kSize.height / 2) * (m.RowPitch / 2) + x * 4;
         Color c{};
         for (int i = 0; i < 4; ++i) c[i] = DirectX::PackedVector::XMConvertHalfToFloat(h[i]);
         ctx.Unmap(staging.Get(), 0);
@@ -263,6 +264,143 @@ TEST(CompositorBuiltinsTest, EveryBuiltinEffectComposes) {
         ASSERT_HRESULT_SUCCEEDED(deferred->FinishCommandList(FALSE, &commands));
         (*device)->immediateContext().ExecuteCommandList(commands.Get(), FALSE);
     }
+}
+
+}  // namespace
+}  // namespace danji::compositor
+
+namespace danji::compositor {
+namespace {
+
+// Disappearance (M3.4): a plate taken from a grey "empty room", then a bright
+// "user" camera frame; the base dissolves from the camera to the plate.
+class DisappearanceTest : public CompositorTest {
+protected:
+    void SetUp() override {
+        CompositorTest::SetUp();
+        auto c = createCompositor(*device_, registry_, {.outputSize = kSize, .transition = std::chrono::milliseconds(100)});
+        ASSERT_TRUE(c.has_value());
+        compositor_ = std::move(*c);
+        auto live = pool_->acquire({kSize, gpu::PixelFormat::RGBA16F}, FrameId{8}, Clock::now());
+        ASSERT_TRUE(live.has_value());
+        const float bright[4] = {0.8f, 0.8f, 0.8f, 1.f};
+        device_->immediateContext().ClearRenderTargetView((*live)->rtv.Get(), bright);
+        user_ = std::move(*live);
+    }
+
+    // One compose at `t` with `camera`, executed; returns the frame.
+    gpu::GpuFramePtr at(std::chrono::milliseconds t, const gpu::GpuFramePtr& camera,
+                        std::shared_ptr<const tracking::TrackingResult> tracking = nullptr) {
+        CompositorInput in{camera, std::move(tracking), std::make_shared<const vfx::LayerStack>(), start_ + t,
+                           deferred_.Get(), nullptr};
+        auto out = compositor_->compose(in);
+        EXPECT_TRUE(out.has_value());
+        ComPtr<ID3D11CommandList> commands;
+        EXPECT_HRESULT_SUCCEEDED(deferred_->FinishCommandList(FALSE, &commands));
+        device_->immediateContext().ExecuteCommandList(commands.Get(), FALSE);
+        return out ? *out : nullptr;
+    }
+
+    void capturePlate() {
+        compositor_->captureBackgroundPlate();
+        at(std::chrono::milliseconds(0), camera_);  // the grey room
+        ASSERT_TRUE(compositor_->hasBackgroundPlate());
+    }
+
+    // A 256x256 matte: the person on the left half.
+    std::shared_ptr<const tracking::TrackingResult> leftHalfMatte() {
+        std::vector<std::uint8_t> texels(256 * 256);
+        for (int y = 0; y < 256; ++y) {
+            for (int x = 0; x < 256; ++x) texels[y * 256 + x] = x < 128 ? 255 : 0;
+        }
+        D3D11_TEXTURE2D_DESC d{256, 256, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE,
+                               D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        const D3D11_SUBRESOURCE_DATA init{texels.data(), 256, 0};
+        auto frame = std::make_shared<gpu::GpuFrame>();
+        frame->size = {256, 256};
+        frame->format = gpu::PixelFormat::R8;
+        EXPECT_HRESULT_SUCCEEDED(device_->device().CreateTexture2D(&d, &init, &frame->texture));
+        EXPECT_HRESULT_SUCCEEDED(device_->device().CreateShaderResourceView(frame->texture.Get(), nullptr, &frame->srv));
+        auto result = std::make_shared<tracking::TrackingResult>();
+        result->segmentation = std::move(frame);
+        return result;
+    }
+
+    Timestamp        start_ = Clock::now();
+    gpu::GpuFramePtr user_;
+};
+
+TEST_F(DisappearanceTest, WithoutAPlateDisappearIsIgnored) {
+    compositor_->requestDisappear();
+    EXPECT_EQ(at(std::chrono::milliseconds(0), user_), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Visible);
+    EXPECT_FALSE(compositor_->hasBackgroundPlate());
+}
+
+TEST_F(DisappearanceTest, ARequestFromBeforeThePlateIsNotReplayed) {
+    compositor_->requestDisappear();  // no plate: dropped
+    capturePlate();
+    at(std::chrono::milliseconds(200), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Visible);
+}
+
+TEST_F(DisappearanceTest, DissolvesToThePlateAndBack) {
+    capturePlate();
+    EXPECT_EQ(at(std::chrono::milliseconds(16), user_), user_);  // a plate alone changes nothing
+    compositor_->requestDisappear();
+    auto half = at(std::chrono::milliseconds(66), user_);  // 50 ms of a 100 ms dissolve
+    EXPECT_EQ(compositor_->presence(), PresenceState::Disappearing);
+    expectColor(pixel(*half), 0.5f, 0.5f, 0.5f);
+    auto gone = at(std::chrono::milliseconds(166), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Disappeared);
+    expectColor(pixel(*gone), 0.2f, 0.2f, 0.2f);  // no matte: the whole frame is the room
+    // Persistent: it stays gone until a reappear request.
+    expectColor(pixel(*at(std::chrono::milliseconds(1000), user_)), 0.2f, 0.2f, 0.2f);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Disappeared);
+    compositor_->requestReappear();
+    at(std::chrono::milliseconds(1050), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Reappearing);
+    EXPECT_EQ(at(std::chrono::milliseconds(1150), user_), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Visible);
+}
+
+TEST_F(DisappearanceTest, OnlyThePersonIsReplacedWhereTheMatteSaysSo) {
+    capturePlate();
+    compositor_->requestDisappear();
+    auto matte = leftHalfMatte();
+    at(std::chrono::milliseconds(16), user_, matte);
+    auto gone = at(std::chrono::milliseconds(200), user_, matte);
+    ASSERT_EQ(compositor_->presence(), PresenceState::Disappeared);
+    const Color left = pixelAt(*gone, 4);
+    const Color right = pixelAt(*gone, kSize.width - 4);
+    EXPECT_NEAR(left[0], 0.2f, 0.01f);   // the person: the room shows through
+    EXPECT_NEAR(right[0], 0.8f, 0.01f);  // the background: the live camera
+}
+
+TEST_F(DisappearanceTest, ClearingThePlateBringsTheUserBackAtOnce) {
+    capturePlate();
+    compositor_->requestDisappear();
+    at(std::chrono::milliseconds(200), user_);
+    ASSERT_EQ(compositor_->presence(), PresenceState::Disappeared);
+    compositor_->clearBackgroundPlate();
+    EXPECT_EQ(at(std::chrono::milliseconds(216), user_), user_);
+    EXPECT_EQ(compositor_->presence(), PresenceState::Visible);
+    EXPECT_FALSE(compositor_->hasBackgroundPlate());
+}
+
+TEST_F(DisappearanceTest, LayersDrawOnTopOfTheFill) {
+    capturePlate();
+    compositor_->requestDisappear();
+    vfx::LayerStack stack{{layer("a", "test.red")}};
+    compositor_->prepareLayers(stack);
+    CompositorInput in{user_, nullptr, std::make_shared<const vfx::LayerStack>(stack), start_ + std::chrono::milliseconds(300),
+                       deferred_.Get(), nullptr};
+    auto out = compositor_->compose(in);
+    ASSERT_TRUE(out.has_value());
+    ComPtr<ID3D11CommandList> commands;
+    ASSERT_HRESULT_SUCCEEDED(deferred_->FinishCommandList(FALSE, &commands));
+    device_->immediateContext().ExecuteCommandList(commands.Get(), FALSE);
+    expectColor(pixel(**out), 0.2f * 0.5f + 0.5f, 0.1f, 0.1f);  // red over the room, not over the user
 }
 
 }  // namespace

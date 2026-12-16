@@ -43,3 +43,38 @@ float4 PSBlend(VSOut i) : SV_Target {
     }
     return float4(max(r, 0), 1);
 }
+
+// Disappearance (M3.4, ARCHITECTURE §8): the base of the composite.
+// fill = dilated, feathered person matte (1 everywhere without a matte), and
+// base = lerp(camera, plate, fill * progress).
+Texture2D<float4> camera : register(t0);
+Texture2D<float4> plate  : register(t1);
+Texture2D<float>  matte  : register(t2);  // stretched over the frame: matte UV = frame UV
+SamplerState      linearClamp : register(s0);
+
+cbuffer DisappearConstants : register(b1) {
+    float  progress;     // 0 = visible, 1 = gone
+    uint   hasMatte;
+    float2 frameSize;
+    float2 dilateUv;     // dilation radius in matte UV
+    float2 pad2;
+};
+
+float4 PSDisappear(VSOut i) : SV_Target {
+    const int3   p = int3(i.pos.xy, 0);
+    const float3 c = camera.Load(p).rgb;
+    const float3 b = plate.Load(p).rgb;
+    float fill = 1;
+    if (hasMatte != 0) {
+        const float2 uv = i.pos.xy / frameSize;
+        float m = matte.SampleLevel(linearClamp, uv, 0);
+        [unroll] for (int k = 0; k < 12; ++k) {  // dilate: the largest value on a ring
+            float s, co;
+            sincos(k * 0.5235988, s, co);
+            m = max(m, matte.SampleLevel(linearClamp, uv + float2(co, s) * dilateUv, 0));
+            m = max(m, matte.SampleLevel(linearClamp, uv + float2(co, s) * dilateUv * 0.5, 0));
+        }
+        fill = smoothstep(0.1, 0.6, m);  // feathered edge
+    }
+    return float4(lerp(c, b, saturate(fill * progress)), 1);
+}
