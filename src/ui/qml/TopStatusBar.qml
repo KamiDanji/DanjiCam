@@ -96,13 +96,17 @@ Rectangle {
             }
         }
 
-        // Virtual camera status pill
+        // Virtual camera status pill (M4: Off / NotInstalled / Idle / Streaming / Busy / Error)
         Rectangle {
             height: 30
             width: vcamRow.implicitWidth + 20
             radius: Theme.radiusSm
-            color: root.viewModel.virtualCameraConnected ? Theme.cyanSoft : Theme.bgCard
-            border.color: root.viewModel.virtualCameraConnected ? Theme.cyan : Theme.border
+            color: root.viewModel.virtualCameraStateLevel === "ok" ? Theme.cyanSoft
+                   : (root.viewModel.virtualCameraStateLevel === "error" ? Theme.dangerSoft
+                   : (root.viewModel.virtualCameraStateLevel === "warn" ? Theme.warningSoft : Theme.bgCard))
+            border.color: root.viewModel.virtualCameraStateLevel === "ok" ? Theme.cyan
+                          : (root.viewModel.virtualCameraStateLevel === "error" ? Theme.danger
+                          : (root.viewModel.virtualCameraStateLevel === "warn" ? Theme.warning : Theme.border))
             anchors.verticalCenter: parent.verticalCenter
 
             Row {
@@ -113,7 +117,9 @@ Rectangle {
                     width: 8
                     height: 8
                     radius: 4
-                    color: root.viewModel.virtualCameraConnected ? Theme.cyan : Theme.textMuted
+                    color: root.viewModel.virtualCameraStateLevel === "ok" ? Theme.cyan
+                           : (root.viewModel.virtualCameraStateLevel === "error" ? Theme.danger
+                           : (root.viewModel.virtualCameraStateLevel === "warn" ? Theme.warning : Theme.textMuted))
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {

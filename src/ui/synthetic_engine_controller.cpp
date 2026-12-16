@@ -40,6 +40,8 @@ SyntheticEngineController::SyntheticEngineController() {
     status_.effectiveSource           = output::OutputSource::Processed;
     status_.outputFault               = app::OutputFault::None;
     status_.virtualCameraConnected    = true;
+    status_.virtualCamera             = app::VirtualCameraState::Streaming;
+    status_.virtualCameraFormat       = "NV12 1920x1080 at 60 fps";
     status_.outputFps                 = 60.f;
     status_.gpuFrameMs                = 1.8f;
     status_.governorLevel             = "High";
@@ -354,10 +356,21 @@ void SyntheticEngineController::updateTelemetry(float fps, float gpuFrameMs) {
 }
 
 void SyntheticEngineController::setVirtualCameraConnected(bool connected) {
+    simulateVirtualCameraState(
+        connected ? app::VirtualCameraState::Streaming : app::VirtualCameraState::Idle,
+        connected ? "NV12 1920x1080 at 60 fps" : std::string{});
+}
+
+void SyntheticEngineController::simulateVirtualCameraState(app::VirtualCameraState state,
+                                                           std::string             format,
+                                                           std::string             error) {
     app::EngineStatus snap;
     {
         std::scoped_lock lock(mutex_);
-        status_.virtualCameraConnected = connected;
+        status_.virtualCamera          = state;
+        status_.virtualCameraConnected = (state == app::VirtualCameraState::Streaming);
+        status_.virtualCameraFormat    = std::move(format);
+        status_.lastVirtualCameraError = std::move(error);
         snap                           = status_;
     }
     notifyStatus(snap);
