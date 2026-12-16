@@ -10,5 +10,6 @@ danji_add_subsystem(app
         vfx
         compositor
         output
+        vcam
     LINK
         ole32)

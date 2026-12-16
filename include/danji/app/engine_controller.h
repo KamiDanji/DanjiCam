@@ -30,6 +30,16 @@ enum class OutputFault : std::uint8_t {
     Latched,   // Clean is held until the user selects Processed again
 };
 
+// The "Danji Cam" virtual camera (FR-14, M4).
+enum class VirtualCameraState : std::uint8_t {
+    Off,           // disabled (EngineOptions::virtualCamera = false)
+    NotInstalled,  // danjicam_vcam.dll is not registered: run the installer / tools/vcam/register.ps1
+    Busy,          // another Danji Cam feeds the camera
+    Idle,          // installed and ready; no app is watching
+    Streaming,     // an app (Discord, ...) is receiving frames; see virtualCameraFormat
+    Error,         // see lastVirtualCameraError
+};
+
 // A global hotkey: MOD_* flags (MOD_CONTROL, MOD_ALT, MOD_SHIFT, MOD_WIN) plus a virtual-key code.
 struct HotkeyBinding {
     std::uint32_t modifiers = 0;
@@ -49,7 +59,10 @@ struct EngineStatus {
     output::OutputSource effectiveSource = output::OutputSource::Processed;
     OutputFault          outputFault = OutputFault::None;
     std::string          lastFault;                 // human-readable; empty when None
-    bool                 virtualCameraConnected = false;
+    bool                 virtualCameraConnected = false;  // == (virtualCamera == Streaming)
+    VirtualCameraState   virtualCamera = VirtualCameraState::Off;
+    std::string          virtualCameraFormat;     // while streaming, e.g. "NV12 1920x1080 at 60 fps"
+    std::string          lastVirtualCameraError;
     float                outputFps = 0.f;
     float                gpuFrameMs = 0.f;
     std::string          governorLevel;
