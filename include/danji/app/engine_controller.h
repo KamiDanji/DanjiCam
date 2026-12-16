@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -135,6 +136,23 @@ public:
     [[nodiscard]] virtual std::vector<gesture::GestureDescriptor> availableGestures() const = 0;
     [[nodiscard]] virtual std::vector<gesture::GestureMapping> gestureMappings() const = 0;
     virtual void setGestureMappings(std::vector<gesture::GestureMapping> mappings) = 0;
+
+    // ---- Tracking in the Studio (FR-09, FR-10, M2.6) ----
+    // The newest tracking result, or null (tracking off, loading, or no result
+    // yet). Non-blocking, an O(1) pointer copy: call it once per UI frame and skip
+    // the work when the pointer has not changed. Conventions: docs/api/tracking.md.
+    // `segmentation` lives on the engine's GPU device; the UI must not use it.
+    // Defaults let controllers without tracking (the synthetic one) leave it out.
+    [[nodiscard]] virtual std::shared_ptr<const tracking::TrackingResult> latestTracking() const {
+        return nullptr;
+    }
+    // Begin and End events of every recognized gesture (not Hold), in capture
+    // order, whether or not a mapping uses them. Called on the engine's control
+    // thread: the callback must not block (post to the UI thread).
+    [[nodiscard]] virtual Subscription onGestureEvent(std::function<void(const gesture::GestureEvent&)> callback) {
+        (void)callback;
+        return {};
+    }
 
     // ---- Disappearance (FR-12) ----
     virtual void requestDisappear() = 0;
