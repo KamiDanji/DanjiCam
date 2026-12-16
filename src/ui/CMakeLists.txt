@@ -51,6 +51,7 @@ target_link_libraries(danji_ui
         Qt6::Qml
         Qt6::Quick
         danji::app
+        danji::gesture
         danji::vfx
         danji::core
     PRIVATE

@@ -8,9 +8,17 @@ Rectangle {
     color: Theme.bgPanel
     border.color: Theme.border
 
-    property string draftGestureId: "builtin.heart_hands"
+    property string draftGestureId: "builtin.peace"
     property string draftPhase: "Begin"
     property string draftActionType: "TriggerEffect"
+
+    readonly property var selectedGestureInfo: {
+        var list = root.viewModel.availableGestures || []
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].id === root.draftGestureId) return list[i]
+        }
+        return list.length > 0 ? list[0] : ({ id: "", displayName: "", description: "", supportsHold: false })
+    }
 
     readonly property var phases: ["Begin", "Hold", "End"]
     readonly property var actions: ["TriggerEffect", "ToggleLayer", "Disappear", "Reappear", "SwitchPreset"]
@@ -91,10 +99,24 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.draftGestureId = modelData.id
+                                onClicked: {
+                                    root.draftGestureId = modelData.id
+                                    if (!modelData.supportsHold && root.draftPhase === "Hold") {
+                                        root.draftPhase = "Begin"
+                                    }
+                                }
                             }
                         }
                     }
+                }
+
+                Text {
+                    visible: Boolean(root.selectedGestureInfo.description && root.selectedGestureInfo.description.length > 0)
+                    width: parent.width
+                    text: root.selectedGestureInfo.description || ""
+                    color: Theme.textMuted
+                    font.pixelSize: 10
+                    wrapMode: Text.WordWrap
                 }
 
                 // Phase + Action chips
@@ -105,10 +127,12 @@ Rectangle {
                         model: root.phases
                         delegate: Rectangle {
                             required property string modelData
-                            readonly property bool active: root.draftPhase === modelData
+                            readonly property bool allowed: modelData !== "Hold" || Boolean(root.selectedGestureInfo.supportsHold)
+                            readonly property bool active: root.draftPhase === modelData && allowed
                             height: 22
                             width: pTxt.implicitWidth + 12
                             radius: 4
+                            opacity: allowed ? 1.0 : 0.38
                             color: active ? Theme.accentSoft : Theme.bgPanel
                             border.color: active ? Theme.accent : Theme.border
                             Text {
@@ -120,7 +144,8 @@ Rectangle {
                             }
                             MouseArea {
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
+                                enabled: parent.allowed
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: root.draftPhase = modelData
                             }
                         }

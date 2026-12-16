@@ -167,17 +167,28 @@ TEST(StudioViewModelTest, GestureMappingsAddUpdateRemoveAndRejectDisallowedActio
     SyntheticEngineController controller;
     StudioViewModel vm(controller, QStringLiteral("0.0.1"), QStringLiteral("Test GPU"));
 
-    ASSERT_GE(vm.availableGestures().size(), 4);
+    // M2.5 built-in catalog exposes 9 gestures with accurate supportsHold metadata.
+    ASSERT_EQ(vm.availableGestures().size(), 9);
+    bool foundWave = false;
+    for (const auto& entry : vm.availableGestures()) {
+        const auto m = entry.toMap();
+        if (m.value(QStringLiteral("id")).toString() == QStringLiteral("builtin.wave")) {
+            foundWave = true;
+            EXPECT_FALSE(m.value(QStringLiteral("supportsHold")).toBool());
+        }
+    }
+    EXPECT_TRUE(foundWave);
+
     const auto initialCount = vm.gestureMappings().size();
     ASSERT_GE(initialCount, 3);
 
     // Emergency Clean-Camera must never be mappable to gestures (ADR-0010, Q-05).
-    EXPECT_FALSE(vm.addGestureMapping(QStringLiteral("builtin.snap_motion"), QStringLiteral("Begin"),
+    EXPECT_FALSE(vm.addGestureMapping(QStringLiteral("builtin.fist"), QStringLiteral("Begin"),
                                       QStringLiteral("EmergencyClean"), QString(), 0.8, 500));
     EXPECT_EQ(vm.gestureMappings().size(), initialCount);
 
     // Valid mapping forwards to EngineController::setGestureMappings.
-    EXPECT_TRUE(vm.addGestureMapping(QStringLiteral("builtin.peace_sign"), QStringLiteral("Begin"),
+    EXPECT_TRUE(vm.addGestureMapping(QStringLiteral("builtin.peace"), QStringLiteral("Begin"),
                                      QStringLiteral("SwitchPreset"),
                                      QStringLiteral("builtin.sakura_breeze"), 0.85, 750));
     ASSERT_EQ(vm.gestureMappings().size(), initialCount + 1);

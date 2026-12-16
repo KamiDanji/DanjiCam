@@ -31,16 +31,7 @@ SyntheticEngineController::SyntheticEngineController() {
         {capture::CameraControl::Contrast, 128},
     };
 
-    gestures_ = {
-        gesture::GestureDescriptor{
-            .id = {"builtin.open_palm"}, .displayName = "Open Palm", .description = "Hold open palm facing camera"},
-        gesture::GestureDescriptor{
-            .id = {"builtin.snap_motion"}, .displayName = "Finger Snap", .description = "Quick thumb-middle finger snap"},
-        gesture::GestureDescriptor{
-            .id = {"builtin.heart_hands"}, .displayName = "Heart Hands", .description = "Form a heart shape with both hands"},
-        gesture::GestureDescriptor{
-            .id = {"builtin.peace_sign"}, .displayName = "Peace Sign", .description = "Raise index and middle fingers"},
-    };
+    gestures_ = gesture::builtinGestures();
 
     status_.camera                    = capture::CameraStatus::Running;
     status_.cameraMode                = modes_.front();
@@ -77,17 +68,17 @@ SyntheticEngineController::SyntheticEngineController() {
     addStarter("layer_1", "danji.soft_bloom");
     addStarter("layer_2", "danji.heart_particles");
 
-    // Seed starter gesture mappings (FR-10, FR-12; never maps Emergency Clean per ADR-0010).
+    // Seed starter gesture mappings using M2.5 catalog IDs (never maps Emergency Clean per ADR-0010).
     gestureMappings_ = {
         gesture::GestureMapping{
-            .gesture       = {"builtin.heart_hands"},
+            .gesture       = {"builtin.peace"},
             .phase         = gesture::GesturePhase::Begin,
             .minConfidence = 0.75f,
             .cooldown      = std::chrono::milliseconds(600),
             .action        = gesture::TriggerEffect{.layerId = "layer_2"},
         },
         gesture::GestureMapping{
-            .gesture       = {"builtin.snap_motion"},
+            .gesture       = {"builtin.fist"},
             .phase         = gesture::GesturePhase::Begin,
             .minConfidence = 0.80f,
             .cooldown      = std::chrono::milliseconds(1000),
